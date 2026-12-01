@@ -1,3 +1,23 @@
+/* control de Box Model y desbordamiento horizontal */
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html,
+body {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+img,
+iframe,
+video {
+    max-width: 100%;
+    height: auto;
+}
+
 /*NavBar*/
 .navbar {
     background-color: rgb(233, 184, 49) !important;

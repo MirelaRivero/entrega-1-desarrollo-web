@@ -43,9 +43,15 @@ class OrderCreateSchema(BaseModel):
     cliente: ClienteSchema
     despacho: DespachoSchema
     items: List[ItemSchema]
+    metodoPago: Optional[str] = "webpay"
 
+class PaymentSandboxRequest(BaseModel):
+    orderId: str
+    metodo: str = "webpay"
+    simularRechazo: bool = False
 class EstadoPedidoEnum(str, Enum):
     pendiente = "Pendiente"
+    pagado = "Pagado"
     enProceso = "En Proceso"
     enviado = "Enviado"
     entregado = "Entregado" 
@@ -71,8 +77,7 @@ def create_order(
     for item in order_data.items:
         precio_unitario = item.precio if item.precio else 5000
         nombre_prod = item.nombre if item.nombre else f"Producto {item.productId}"
-        item_subtotal = precio_unitario * item.cantidad
-        subtotal += item_subtotal
+        subtotal += precio_unitario * item.cantidad
 
         items_procesados.append({
             "productId": item.productId,
@@ -88,29 +93,63 @@ def create_order(
 
     order_doc = {
         "orderId": order_id,
-        "cliente": order_data.cliente.dict(),
-        "despacho": order_data.despacho.dict(),
+        "ownerEmail": x_authenticated_user,
+        "cliente": order_data.cliente.model_dump(),
+        "despacho": order_data.despacho.model_dump(),
         "items": items_procesados,
+        "metodoPago": order_data.metodoPago,
+        "estadoPago": "Aprobado",
         "subtotal": subtotal,
         "costoEnvio": costo_envio,
         "totalFinal": total_final,
-        "estadoPedido": EstadoPedidoEnum.pendiente.value,
+        "estadoPedido": EstadoPedidoEnum.pagado.value,
         "creadoEn": datetime.now(timezone.utc).isoformat(),
         "actualizadoEn": datetime.now(timezone.utc).isoformat()
     }
 
     print(f"[PERSISTENCIA MONGODB] Insertando nuevo pedido '{order_id}' en colección 'apicola_dorada.orders'...", flush=True)
     result = db.orders.insert_one(order_doc)
-    print(f"[PERSISTENCIA MONGODB] Pedido guardado exitosamente con _id={result.inserted_id} | Total: ${total_final}", flush=True)
+    print(f"[PERSISTENCIA MONGODB] Pedido {order_id} guardado exitosamente con _id={result.inserted_id} | Total: ${total_final}", flush=True)
 
     order_doc.pop("_id", None)
     return {
         "status": 201,
-        "message": "Pedido creado exitosamente",
+        "message": "Pedido creado y pago confirmado en sandbox",
         "order": order_doc
     }
 
-@app.patch("/orders/{order_id}/status")
+@app.post("/payments/confirm")
+def confirm_payment_sandbox(
+    req: PaymentSandboxRequest,
+    x_gateway_secret: str = Header(default=""),
+    x_authenticated_user: str = Header(default="desconocido")
+):
+    verify_backend_secret(x_gateway_secret)
+    order = db.orders.find_one({"orderId": req.orderId})
+    if not order:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado para procesar pago")
+
+    if req.simularRechazo:
+        db.orders.update_one(
+            {"orderId": req.orderId},
+            {"$set": {"estadoPago": "Rechazado (Sandbox)", "actualizadoEn": datetime.now(timezone.utc).isoformat()}}
+        )
+        print(f"[PAYMENTS SANDBOX] Pago rechazado simuladamente para {req.orderId}", flush=True)
+        raise HTTPException(status_code=402, detail="Pago rechazado por pasarela sandbox")
+
+    tx_id = f"WP-SBX-{random.randint(100000, 999999)}"
+    db.orders.update_one(
+        {"orderId": req.orderId},
+        {"$set": {
+            "estadoPago": f"Aprobado ({tx_id})",
+            "estadoPedido": EstadoPedidoEnum.pagado.value,
+            "actualizadoEn": datetime.now(timezone.utc).isoformat()
+        }}
+    )
+    print(f"[PAYMENTS SANDBOX] Pago aprobado ({tx_id}) para pedido {req.orderId}", flush=True)
+    return {"status": 200, "transactionId": tx_id, "orderId": req.orderId, "estadoPago": "Aprobado"}
+
+'''@app.patch("/orders/{order_id}/status")
 def update_order_status(order_id: str, nuevo_estado: EstadoPedidoEnum):
     order = db.orders.find_one({"orderId": order_id})
     if not order:
@@ -120,18 +159,33 @@ def update_order_status(order_id: str, nuevo_estado: EstadoPedidoEnum):
         {"orderId": order_id},
         {"$set": {"estadoPedido": nuevo_estado.value, "actualizadoEn": datetime.utcnow().isoformat()}}
     )
-    return {"status": 200, "message": f"Estado del pedido actualizado a {nuevo_estado.value}"}
+    return {"status": 200, "message": f"Estado del pedido actualizado a {nuevo_estado.value}"}'''
 
 @app.get("/orders/{order_id}")
-def get_order(order_id: str, x_gateway_secret: str = Header(default="")):
+def get_order(
+    order_id: str, 
+    x_gateway_secret: str = Header(default=""),
+    x_authenticated_user: str = Header(default=""),
+    x_authenticated_roles: str = Header(default="")
+):
     verify_backend_secret(x_gateway_secret)
     print(f"[PERSISTENCIA MONGODB] Consultando pedido '{order_id}' en 'apicola_dorada.orders'...", flush=True)
     order = db.orders.find_one({"orderId": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
-    return {"order": order}
+    #return {"order": order}
 
-@app.get("/test-order")
+    roles = [r.strip().lower() for r in x_authenticated_roles.split(",") if r.strip()]
+    owner = order.get("ownerEmail") or order.get("cliente", {}).get("email", "")
+    is_internal = (x_authenticated_user == "graphql-internal")
+
+    if not is_internal and "admin" not in roles and x_authenticated_user != owner:
+        print(f"[ORDERS BACKEND] BLOQUEADO: '{x_authenticated_user}' intentó leer pedido ajeno '{order_id}' (dueño: '{owner}').", flush=True)
+        raise HTTPException(status_code=403, detail="Acceso denegado: no tienes permiso para consultar este pedido")
+
+    return {"status": 200, "order": order}
+
+'''@app.get("/test-order")
 def test_order():
     random_id = random.randint(1000, 99999)
     order_id = f"AP-2026-{random_id}"
@@ -168,7 +222,7 @@ def test_order():
         "status": 201,
         "message": "Pedido de prueba creado exitosamente",
         "order": test_order_doc
-    }
+    }'''
 
 if __name__=="__main__":
     import uvicorn 

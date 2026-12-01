@@ -32,7 +32,7 @@ function validarEmail(email) {
 
 // Validar telefono
 function validarTelefono(telefono) {
-    const limpio = String(telefono).replace(/\s+/g, '').replace(/\+/g, '');
+    const limpio = String(telefono).replace(/[\s+\-()]/g, '');
     return /^(56)?9\d{8}$/.test(limpio);
 }
 

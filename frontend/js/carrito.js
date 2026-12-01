@@ -16,36 +16,52 @@ function formatearPrecio(valor) {
 // Obtener productos guardados
 function obtenerCarrito() {
     const carritoGuardado = localStorage.getItem('carritoMiel');
-    return carritoGuardado ? JSON.parse(carritoGuardado) : [];
+    if (!carritoGuardado) return [];
+    const parsed = JSON.parse(carritoGuardado);
+    return Array.isArray(parsed) ? parsed.filter(item => item && item.cantidad > 0) : [];
 }
 
 // Guardar el estado actual del carrito
 function guardarCarrito(carrito) {
-    localStorage.setItem('carritoMiel', JSON.stringify(carrito));
+    const limpio = carrito.filter(item => item && item.cantidad > 0);
+    localStorage.setItem('carritoMiel', JSON.stringify(limpio));
     actualizarVistaCarrito();
 }
 
 // Añadir el producto o incrementarlo si ya existe
 function agregarAlCarrito(idProducto, cantidad = 1) {
+    const cantNumerica = parseInt(cantidad, 10);
+    if (isNaN(cantNumerica) || cantNumerica <= 0) {
+        alert("La cantidad debe ser al menos 1 unidad.");
+        const inputCant = document.getElementById('cantInput');
+        if (inputCant) inputCant.value = 1;
+        return;
+    }
+
     const carrito = obtenerCarrito();
     const productoInfo = responseAPI.data.find(p => p.id === idProducto);
-
     if (!productoInfo) return;
 
+    const stockDisponible = typeof productoInfo.stock === 'number' ? productoInfo.stock : 99;
     const indexExistente = carrito.findIndex(item => item.id === idProducto);
+    const cantidadActual = indexExistente !== -1 ? carrito[indexExistente].cantidad : 0;
+
+    if (cantidadActual + cantNumerica > stockDisponible) {
+        alert(`Stock insuficiente. Solo quedan ${stockDisponible} unidades disponibles de ${productoInfo.nombre}.`);
+        return;
+    }
 
     if (indexExistente !== -1) {
-        carrito[indexExistente].cantidad += cantidad;
+        carrito[indexExistente].cantidad += cantNumerica;
     } else {
         carrito.push({
             id: productoInfo.id,
             nombre: productoInfo.nombre,
             precio: productoInfo.precio,
             imagen: productoInfo.imagen,
-            cantidad: cantidad
+            cantidad: cantNumerica
         });
     }
-
     guardarCarrito(carrito);
 }
 
@@ -55,9 +71,11 @@ function cambiarCantidad(idProducto, delta) {
     const item = carrito.find(p => p.id === idProducto);
 
     if (item) {
-        item.cantidad += delta;
-        if (item.cantidad <= 0) {
+        const nuevaCant = item.cantidad + delta;
+        if (nuevaCant <= 0) {
             carrito = carrito.filter(p => p.id !== idProducto);
+        } else {
+            item.cantidad = nuevaCant;
         }
     }
     guardarCarrito(carrito);

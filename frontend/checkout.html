@@ -31,11 +31,11 @@
         <div class="container my-5">
             <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center mb-4" id="barraSesion">
                 <div>
-                    <strong>Estado de Sesión (Auth Service):</strong>
+                    <strong>Estado de Sesión:</strong>
                     <span id="textoEstadoSesion" class="badge bg-danger ms-2">No autenticado</span>
                 </div>
                 <button type="button" class="btn btn-sm btn-dark" onclick="iniciarSesionDemo()">
-                    Iniciar Sesión Cliente (API Gateway)
+                    Iniciar Sesión
                 </button>
             </div>
 
@@ -171,17 +171,14 @@
          </div>
 
         <!--Footer-->
-        <footer class="container-fluid bg-dark">
-            <div class="row">
-                <div class="col-4"></div>
-                <div class="col-4" style="color:white"><strong>MirelaRivero@2026</strong></div>
-                <div class="col-4"></div>
+        <footer class="container-fluid bg-dark py-3 mt-5">
+            <div class="container text-center text-white">
+                <strong>MirelaRivero@2026</strong>
             </div>
         </footer>
 
         <!-- Logica necesaria para el checkout -->
         <script>
-            const API_GATEWAY_URL = "http://localhost:9000";
             const COSTO_ENVIO = 3500;
 
             function formatearPrecio(valor) {

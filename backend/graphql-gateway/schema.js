@@ -2,12 +2,14 @@ const { gql } = require('apollo-server-express');
 
 const typeDefs = gql`
     type Producto {
-        id: Int!
+        productId: Int!
         nombre: String!
         categoria: String!
         precio: Int!
-        descripcion: String!
-        imagen: String!
+        stock: Int
+        destacado: Boolean
+        descripcion: String
+        imagen: String
     }
     
     type ItemPedido {
@@ -31,8 +33,8 @@ const typeDefs = gql`
     }
 
     type PedidoResumen {
-        id: ID!
         orderId: String!
+        ownerEmail: String
         cliente: ClienteInfo!
         despacho: DespachoInfo!
         items: [ItemPedido!]!
@@ -40,7 +42,9 @@ const typeDefs = gql`
         costoEnvio: Int!
         totalFinal: Int!
         estadoPedido: String!
+        estadoPago: String
         creadoEn: String
+        productosCatalogoRelacionados: [Producto!]
     }
 
     type Query {

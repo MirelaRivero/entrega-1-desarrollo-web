@@ -23,6 +23,7 @@ security = HTTPBearer(auto_error=False)
 AUTH_SERVICE_URL = os.getenv("AUTH_SERVICE_URL", "http://127.0.0.1:9001")
 INVENTORY_SERVICE_URL = os.getenv("INVENTORY_SERVICE_URL", "http://127.0.0.1:9002")
 ORDERS_SERVICE_URL = os.getenv("ORDERS_SERVICE_URL", "http://127.0.0.1:9003")
+GRAPHQL_SERVICE_URL = os.getenv("GRAPHQL_SERVICE_URL", "http://127.0.0.1:9004")
 
 VAULT_ADDR = os.getenv("VAULT_ADDR", "http://vault:8200")
 VAULT_TOKEN = os.getenv("VAULT_TOKEN", None)
@@ -151,6 +152,8 @@ async def proxy(
         target_url = f"{ORDERS_SERVICE_URL}/{path}"
     elif service == "auth":
         target_url = f"{AUTH_SERVICE_URL}/{path}"
+    elif service == "graphql":
+        target_url = f"{GRAPHQL_SERVICE_URL}/{path}"
     else:
         raise HTTPException(status_code=404, detail="Servicio no encontrado")
 

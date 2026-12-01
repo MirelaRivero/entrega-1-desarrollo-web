@@ -10,6 +10,7 @@
         <script src="js/productos.js"></script>
         <script src="js/carrito.js"></script>
         <script src="js/validaciones.js"></script>
+        <script src="js/app-integracion.js"></script>
     </head>
     <body onload="cargarDetalleProducto();">
         <!--Estructura básica-->
@@ -47,16 +48,17 @@
                     </ul>
                 </div>
                 <!-- Envoltorio de los botones de login y carrito -->
-                <div class="d-flex align-items-center ms-auto">
+                <div class="d-flex align-items-center gap-2 ms-auto">
+                    <button type="button" class="btn btn-outline-dark btn-sm" data-bs-toggle="modal" data-bs-target="#modalSeguimientoGraphQL">
+                        Mis Pedidos
+                    </button>
                     <button type="button" class="btn border-0 bg-transparent p-0 position-relative" data-bs-toggle="offcanvas" data-bs-target="#offcanvasCarrito">
                         <img src="img/carrito.png" style="width: 20px; height: 20px; object-fit: contain;">
-                        <!-- contador dinámico -->
-                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="contadorCarrito">
-                            0
-                        </span>
+                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="contadorCarrito">0</span>
                     </button>
-                    <button type="button" class="btn border-0 bg-transparent p-0" data-bs-toggle="modal" data-bs-target="#myModal">
+                    <button type="button" class="btn border-0 bg-transparent p-1 d-flex align-items-center" data-bs-toggle="modal" data-bs-target="#myModal">
                         <img src="img/loginicon1.png" style="width: 20px; height: 20px; object-fit: contain;">
+                        <span id="badgeUsuarioNav" class="badge bg-secondary ms-1">Invitado</span>
                     </button>
                 </div>
             </div>
@@ -115,13 +117,12 @@
         </div>
         
         <!--Footer-->
-        <footer class="container-fluid bg-dark">
-            <div class="row">
-                <div class="col-4"></div>
-                <div class="col-4" style="color:white"><strong>MirelaRivero@2026</strong></div>
-                <div class="col-4"></div>
+        <footer class="container-fluid bg-dark py-3 mt-5">
+            <div class="container text-center text-white">
+                <strong>MirelaRivero@2026</strong>
             </div>
         </footer>
+        
         <!-- Modal -->
         <div class="modal" id="myModal">
             <div class="modal-dialog">
@@ -167,59 +168,54 @@
                 return '$' + valor.toLocaleString('es-CL');
             }
 
-            function cargarDetalleProducto() {
+            async function cargarDetalleProducto() {
                 const urlParams = new URLSearchParams(window.location.search);
                 const idProducto = parseInt(urlParams.get('id')) || 1;
-
-                const prod = responseAPI.data.find(p => p.id === idProducto);
                 const contenedor = document.getElementById("vistaDetalle");
                 const migaja = document.getElementById("migajaProducto");
 
-                if (!prod) {
+                contenedor.innerHTML = '<div class="col-12 text-center text-muted my-5"><p>Cargando ficha del producto...</p></div>';
+
+                try {
+                    await obtenerProductosAPI(); // Mantiene responseAPI.data sincronizado para carrito.js
+                    const prod = await obtenerProductoPorIdAPI(idProducto);
+                    if (migaja) migaja.innerText = prod.nombre;
+
+                    contenedor.innerHTML = `
+                        <div class="col-12 col-md-6 text-center">
+                            <div class="p-3 bg-white rounded shadow-sm">
+                                <img src="${prod.imagen}" alt="${prod.nombre}" class="img-fluid" style="max-height: 400px; object-fit: contain;">
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <span class="badge bg-warning text-dark text-uppercase mb-2">${prod.categoria}</span>
+                            <h1 class="display-5 fw-bold">${prod.nombre}</h1>
+                            <h2 class="text-warning fw-bold my-3">${formatearPrecio(prod.precio)}</h2>
+                            <p class="lead text-muted">${prod.descripcion || ''}</p>
+                            <p class="text-success fw-semibold">Stock disponible: ${prod.stock ?? 0} unidades</p>
+                            <hr class="my-4">
+                            <div class="d-flex align-items-center gap-3 mb-4">
+                                <label for="cantInput" class="fw-semibold">Cantidad:</label>
+                                <input type="number" id="cantInput" class="form-control text-center" value="1" min="1" max="${prod.stock || 10}" style="width: 80px;">
+                                <button type="button" class="btn btn-primary btn-lg flex-grow-1" onclick="ejecutarAgregar(${prod.id})">
+                                    Añadir al Carrito
+                                </button>
+                            </div>
+                            <div class="card bg-light border-0 p-3">
+                                <small class="text-muted">
+                                    <strong>Envíos a todo Chile:</strong> Despacho asegurado y embalaje especial para productos de vidrio y miel pura.
+                                </small>
+                            </div>
+                        </div>
+                    `;
+                } catch (error) {
                     contenedor.innerHTML = `
                         <div class="col-12 text-center my-5">
-                            <h3>Producto no encontrado</h3>
+                            <h3>Producto no encontrado o servicio no disponible</h3>
                             <a href="productos.html" class="btn btn-primary mt-3">Volver al catálogo</a>
                         </div>
                     `;
-                    return;
                 }
-
-                if (migaja) migaja.innerText = prod.nombre;
-
-                contenedor.innerHTML = `
-                    <!-- Imagen producto -->
-                    <div class="col-12 col-md-6 text-center">
-                        <div class="p-3 bg-white rounded shadow-sm">
-                            <img src="${prod.imagen}" alt="${prod.nombre}" class="img-fluid" style="max-height: 400px; object-fit: contain;">
-                        </div>
-                    </div>
-
-                    <!-- Info de la compra -->
-                    <div class="col-12 col-md-6">
-                        <span class="badge bg-warning text-dark text-uppercase mb-2">${prod.categoria}</span>
-                        <h1 class="display-5 fw-bold">${prod.nombre}</h1>
-                        <h2 class="text-warning fw-bold my-3">${formatearPrecio(prod.precio)}</h2>
-                        <p class="lead text-muted">${prod.descripcion}</p>
-
-                        <hr class="my-4">
-
-                        <!-- Selector de cantidad y boton de compra -->
-                        <div class="d-flex align-items-center gap-3 mb-4">
-                            <label for="cantInput" class="fw-semibold">Cantidad:</label>
-                            <input type="number" id="cantInput" class="form-control text-center" value="1" min="1" max="10" style="width: 80px;">
-                            <button type="button" class="btn btn-primary btn-lg flex-grow-1" onclick="ejecutarAgregar(${prod.id})">
-                                Añadir al Carrito
-                            </button>
-                        </div>
-
-                        <div class="card bg-light border-0 p-3">
-                            <small class="text-muted">
-                                <strong>Envíos a todo Chile:</strong> Despacho asegurado y embalaje especial para productos de vidrio y miel pura.
-                            </small>
-                        </div>
-                    </div>
-                `;
             }
 
             function ejecutarAgregar(id) {

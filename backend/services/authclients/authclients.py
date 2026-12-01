@@ -70,15 +70,23 @@ def login(
     SESSIONS[access_token] = {
         "user_id": str(user["_id"]),
         "username": user.get("email", request.username),
+        "nombre": user.get("nombre", request.username),
         "roles": roles,
         "expires_at": expiration 
     }
 
-    print(f"[AUTH SERVICE] Usuario autenticado. Token generado para {request.username}", flush=True)
+    print(f"[AUTH SERVICE] Usuario autenticado: {request.username} | Roles: {roles}", flush=True)
     return {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": TOKEN_LIFETIMEMINUTES * 60
+        "expires_in": TOKEN_LIFETIMEMINUTES * 60,
+        "user": {
+            "email": user.get("email", request.username),
+            "nombre": user.get("nombre", ""),
+            "rut": user.get("rut", ""),
+            "telefono": user.get("telefono", ""),
+            "roles": roles
+        }
     }
 
 # Endpoint de introspeccion del token
@@ -111,15 +119,15 @@ def introspect(
 
     }
 
-'''@app.post("/logout")
+@app.post("/logout")
 def logout(
     request: IntrospectionRequest,
     x_gateway_auth_secret: str = Header(default="")
 ):
     verify_gateway_secret(x_gateway_auth_secret)
-
-    SESSIONS.pop(request.token, None)
-    return {"message": "Sesión finalizada"}'''
+    removed = SESSIONS.pop(request.token, None)
+    print(f"[AUTH SERVICE] Sesión cerrada (token revocado: {removed is not None}).", flush=True)
+    return {"status": 200, "message": "Sesión finalizada correctamente"}
 
 @app.post("/register")
 def register(
@@ -134,9 +142,9 @@ def register(
     new_user = {
         "email": request.email,
         "password": password_hashed,
-        "nombre": request.nombre,
-        "rut": request.rut,
-        "telefono": request.telefono,
+        "nombre": request.nombre or request.email.split("@")[0],
+        "rut": request.rut or "",
+        "telefono": request.telefono or "",
         "roles": [request.rol.value],
         "createdAt": datetime.now(timezone.utc).isoformat()
     }
@@ -149,6 +157,7 @@ def register(
         "client": {
             "id": str(result.inserted_id),
             "email": request.email,
+            "nombre": new_user["nombre"],
             "roles": new_user["roles"]
             }
     }
@@ -156,11 +165,12 @@ def register(
 @app.get("/register-test")
 def register_test(x_gateway_auth_secret: str = Header(default="demo-instrospection-secret")):
     verify_gateway_secret(x_gateway_auth_secret)
-    pass_user = pwd_context.hash("123456")
+
+    #pass_user = pwd_context.hash("123456")
     test_user = {
         "email": 'correo2.test@ejemplo.cl',
         "username": "cliente_test",
-        "password": pass_user,
+        "password": pwd_context.hash("123456"),
         "nombre": 'Cliente Test',
         "rut": '12345678-9',
         "telefono": '+56912345678',
@@ -173,19 +183,19 @@ def register_test(x_gateway_auth_secret: str = Header(default="demo-instrospecti
         print("[AUTH SERVICE] Usuario de prueba insertado en MongoDB.", flush=True)
 
     # admin de prueba
-    '''pass_admin = pwd_context.hash("admin123")
+    # pass_admin = pwd_context.hash("admin123")
     test_admin = {
         "email": 'admin@apicoladorada.cl',
         "username": "admin_apicola",
-        "password": pass_admin,
+        "password": pwd_context.hash("admin123"),
         "nombre": 'Administrador Apicola',
-        "rut": '98765432-1',
+        "rut": '11111111-1',
         "telefono": '+56987654321',
         "roles": [RoleEnum.USER.value, RoleEnum.ADMIN.value],
         "createdAt": datetime.now(timezone.utc).isoformat()
     }
     if not db.clients.find_one({"email": test_admin["email"]}):
-            db.clients.insert_one(test_admin)'''
+            db.clients.insert_one(test_admin)
 
     return {
         "status": 201,

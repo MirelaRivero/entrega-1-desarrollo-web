@@ -10,6 +10,7 @@
         <script src="js/productos.js"></script>
         <script src="js/carrito.js"></script>
         <script src="js/validaciones.js"></script>
+        <script src="js/app-integracion.js"></script>
     </head>
     <body onload="cargarTarjetas();">
         <!--Estructura básica-->
@@ -47,16 +48,17 @@
                     </ul>
                 </div>
                 <!-- Envoltorio de los botones de login y carrito -->
-                <div class="d-flex align-items-center ms-auto">
+                <div class="d-flex align-items-center gap-2 ms-auto">
+                    <button type="button" class="btn btn-outline-dark btn-sm" data-bs-toggle="modal" data-bs-target="#modalSeguimientoGraphQL">
+                        Mis Pedidos
+                    </button>
                     <button type="button" class="btn border-0 bg-transparent p-0 position-relative" data-bs-toggle="offcanvas" data-bs-target="#offcanvasCarrito">
                         <img src="img/carrito.png" style="width: 20px; height: 20px; object-fit: contain;">
-                        <!-- contador dinámico -->
-                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="contadorCarrito">
-                            0
-                        </span>
+                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" id="contadorCarrito">0</span>
                     </button>
-                    <button type="button" class="btn border-0 bg-transparent p-0" data-bs-toggle="modal" data-bs-target="#myModal">
+                    <button type="button" class="btn border-0 bg-transparent p-1 d-flex align-items-center" data-bs-toggle="modal" data-bs-target="#myModal">
                         <img src="img/loginicon1.png" style="width: 20px; height: 20px; object-fit: contain;">
+                        <span id="badgeUsuarioNav" class="badge bg-secondary ms-1">Invitado</span>
                     </button>
                 </div>
             </div>
@@ -69,15 +71,13 @@
         </div>
 
         <script>
-            function cargarTarjetas() {
+            async function cargarTarjetas() {
                 const contenedor = document.getElementById("contenedorProductos");
-                contenedor.innerHTML = "";
-                
-                // Leemos el parametro de categoria
+                contenedor.innerHTML = '<div class="col-12 text-center text-muted"><p>Cargando catálogo desde API Gateway...</p></div>';
+
                 const urlParams = new URLSearchParams(window.location.search);
                 const catSeleccionada = urlParams.get('categoria') || 'todos';
 
-                // Cambiamos el titulo de la pagina
                 const titulo = document.querySelector("h2.text-center");
                 if (titulo) {
                     if (catSeleccionada === "mieles") titulo.innerText = "Nuestras Mieles";
@@ -86,54 +86,50 @@
                     else titulo.innerText = "Todos Nuestros Productos";
                 }
 
-                // Filtramos los productos por categoria
-                const productosFiltrados = (catSeleccionada === 'todos')
-                    ? responseAPI.data
-                    : responseAPI.data.filter(p => p.categoria === catSeleccionada);
+                try {
+                    const productosFiltrados = await obtenerProductosAPI(catSeleccionada);
+                    contenedor.innerHTML = "";
 
-                // Renderizar las tarjetas filtradas
-                if (productosFiltrados.length === 0) {
-                    contenedor.innerHTML = '<div class="col-12 text-center text-muted"><p>No hay productos disponibles para esta sección por el momento.<p></div>';
-                    return;
-                }
+                    if (productosFiltrados.length === 0) {
+                        contenedor.innerHTML = '<div class="col-12 text-center text-muted"><p>No hay productos disponibles para esta sección por el momento.</p></div>';
+                        return;
+                    }
 
-                productosFiltrados.forEach(prod => {
-                    const col = document.createElement("div");
-                    col.className = "col-12 col-sm-6 col-lg-3";
-
-                    col.innerHTML =`
-                        <div class="card h-100 shadow-sm">
-                            <img src="${prod.imagen}" class="card-img-top" alt="${prod.nombre}">
-                            <div class="card-body d-flex flex-column">
-                                <h5 class="card-title">${prod.nombre}</h5>
-                                <p class="card-text text-muted">${prod.descripcion}</p>
-                                <h6 class="text-warning fw-bold mb-3">${formatearPrecio(prod.precio)}</h6>
-                                <div class="d-flex gap-2 mt-auto">
-                                    <a href="detalle-producto.html?id=${prod.id}" class="btn btn-outline-secondary w-50">Ver Detalles</a>
-                                    <button type="button" class="btn btn-primary w-50" onclick="agregarAlCarrito(${prod.id})">Añadir </button>
+                    productosFiltrados.forEach(prod => {
+                        const col = document.createElement("div");
+                        col.className = "col-12 col-sm-6 col-lg-3";
+                        col.innerHTML = `
+                            <div class="card h-100 shadow-sm">
+                                <img src="${prod.imagen}" class="card-img-top" alt="${prod.nombre}">
+                                <div class="card-body d-flex flex-column">
+                                    <h5 class="card-title">${prod.nombre}</h5>
+                                    <p class="card-text text-muted">${prod.descripcion || ''}</p>
+                                    <h6 class="text-warning fw-bold mb-3">${formatearPrecio(prod.precio)}</h6>
+                                    <div class="d-flex gap-2 mt-auto">
+                                        <a href="detalle-producto.html?id=${prod.id}" class="btn btn-outline-secondary w-50">Ver Detalles</a>
+                                        <button type="button" class="btn btn-primary w-50" onclick="agregarAlCarrito(${prod.id})">Añadir</button>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    `;
-
-                    contenedor.appendChild(col);
-                });
+                        `;
+                        contenedor.appendChild(col);
+                    });
+                } catch (error) {
+                    contenedor.innerHTML = `<div class="col-12"><div class="alert alert-danger text-center">Error cargando catálogo desde el backend. Verifica que API Gateway e Inventory Service estén activos.</div></div>`;
+                }
             }
-
             function formatearPrecio(valor) {
                 return '$' + valor.toLocaleString('es-CL');
             }
         </script>
 
         <!--Footer-->
-        <footer class="container-fluid bg-dark">
-            <div class="row">
-                <div class="col-4"></div>
-                <div class="col-4" style="color:white"><strong>MirelaRivero@2026</strong></div>
-                <div class="col-4"></div>
+        <footer class="container-fluid bg-dark py-3 mt-5">
+            <div class="container text-center text-white">
+                <strong>MirelaRivero@2026</strong>
             </div>
         </footer>
-
+        
         <!-- Modal -->
         <div class="modal" id="myModal">
             <div class="modal-dialog">
