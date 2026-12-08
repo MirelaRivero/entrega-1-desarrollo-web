@@ -2,13 +2,20 @@ const express = require('express');
 const { ApolloServer } = require('apollo-server-express');
 const { GraphQLError } = require('graphql');
 const dotenv = require('dotenv');
-const typeDefs = require('./schema');
-const resolvers = require('./resolvers');
 
 dotenv.config({ path: '../.env' });
 
+const typeDefs = require('./schema');
+const resolvers = require('./resolvers');
+
 const PORT = process.env.PORT_GRAPHQL || 9004;
+const GATEWAY_BACKEND_SECRET = process.env.GATEWAY_BACKEND_SECRET;
+const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET;
 const MAX_QUERY_DEPTH = 4;
+
+if (!GATEWAY_BACKEND_SECRET || !INTERNAL_SERVICE_SECRET) {
+    throw new Error('Faltan GATEWAY_BACKEND_SECRET o INTERNAL_SERVICE_SECRET en .env');
+}
 
 // Regla personalizada para rechazar consultas que excedan el límite de profundidad
 function depthLimitRule(maxDepth) {
@@ -46,19 +53,24 @@ async function startServer() {
         typeDefs,
         resolvers,
         validationRules: [depthLimitRule(MAX_QUERY_DEPTH)],
-        context: ({ req }) => ({
-            user: req.headers['x-authenticated-user'] || 'guest',
-            roles: req.headers['x-authenticated-roles'] || ''
-        }),
-        introspection: true, // Habilitar introspección para desarrollo
-        playground: true, // Habilitar GraphQL Playground para desarrollo
+        context: ({ req }) => {
+            const incomingSecret = req.headers['x-gateway-secret'] || '';
+            if (incomingSecret !== GATEWAY_BACKEND_SECRET) {
+                throw new GraphQLError('Acceso denegado: el GraphQL Gateway solo acepta llamadas del API Gateway.');
+            }
+            return {
+                user: req.headers['x-authenticated-user'] || 'guest',
+                roles: req.headers['x-authenticated-roles'] || ''
+            };
+        },
+        introspection: false            
     });
 
     await server.start();
     server.applyMiddleware({ app, path: '/graphql' });
 
-    app.listen(PORT, () => {
-        console.log(`GraphQL Gateway ejecutandose en http://localhost:${PORT}/graphql`);
+    app.listen(PORT, '127.0.0.1', () => {
+        console.log(`GraphQL Gateway ejecutandose en http://127.0.0.1:${PORT}/graphql`);
     });
 }
 

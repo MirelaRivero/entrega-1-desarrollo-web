@@ -1,37 +1,66 @@
 from fastapi import FastAPI, HTTPException, Header
 from pymongo import MongoClient
 from passlib.context import CryptContext
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
+from dotenv import load_dotenv
 from typing import Optional
 from enum import Enum
 from datetime import datetime, timedelta, timezone
 import secrets
 import os
 
+load_dotenv()
+
 app = FastAPI(title="Auth & Clients Service")
 
 # Conexion a MongoDB
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
+DB_AUTH = os.getenv("DB_AUTH", "apicola_auth")
+AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET")
+
+if not AUTH_INTROSPECTION_SECRET:
+    raise RuntimeError("AUTH_INTROSPECTION_SECRET no configurado en .env")
+
 client = MongoClient(MONGO_URI)
-db = client["apicola_dorada"]
+db = client[DB_AUTH]
+from pymongo.errors import DuplicateKeyError
+
+db.clients.create_index("email", unique=True)
 
 # Configuracion de seguridad
 pwd_context = CryptContext(schemes=["bcrypt"],  deprecated="auto")
 TOKEN_LIFETIMEMINUTES = 30
-AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET","demo-instrospection-secret")
-SESSIONS = {}
 
+SESSIONS = {}
+FAILED_LOGINS = {}
+MAX_ATTEMPTS = 5
+LOCK_SECONDS = 300
+
+def _check_lock(key):
+    entry = FAILED_LOGINS.get(key)
+    if entry and entry["count"] >= MAX_ATTEMPTS:
+        if datetime.now(timezone.utc) < entry["until"]:
+            raise HTTPException(status_code=429, detail="Demasiados intentos fallidos; intenta más tarde")
+        FAILED_LOGINS.pop(key, None)
+
+def _register_failure(key):
+    entry = FAILED_LOGINS.setdefault(key, {"count": 0, "until": None})
+    entry["count"] += 1
+    if entry["count"] >= MAX_ATTEMPTS:
+        entry["until"] = datetime.now(timezone.utc) + timedelta(seconds=LOCK_SECONDS)
 class RoleEnum(str, Enum):
     USER = "user"
     ADMIN = "admin"
 
 class RegisterRequest(BaseModel):
-    email : str
-    password: str
+    email: EmailStr
+    password: str = Field(min_length=6)
     nombre: Optional[str] = None
     rut: Optional[str] = None
     telefono: Optional[str] = None
-    rol: Optional[RoleEnum] = RoleEnum.USER
+
+class AdminCreateUserRequest(RegisterRequest):
+    roles: list[RoleEnum] = [RoleEnum.USER]
 
 class LoginRequest(BaseModel):
     username: str
@@ -40,13 +69,14 @@ class LoginRequest(BaseModel):
 class IntrospectionRequest(BaseModel):
     token: str
 
-# Funcion para validar la cabecera del gateway
 def verify_gateway_secret(x_gateway_auth_secret: str):
-    print("[AUTH SERVICE] Verificando secreto de comunicación del API Gateway...", flush=True)
-    if not secrets.compare_digest(x_gateway_auth_secret, AUTH_INTROSPECTION_SECRET):
-        print("[AUTH SERVICE] ALERTA: Secreto del Gateway inválido. Acceso denegado.", flush=True)
+    if not x_gateway_auth_secret or not secrets.compare_digest(x_gateway_auth_secret, AUTH_INTROSPECTION_SECRET):
         raise HTTPException(status_code=403, detail="Gateway no autorizado")
-    print("[AUTH SERVICE] Secreto del Gateway verificado correctamente.", flush=True)
+
+def verify_admin_role(x_authenticated_roles: str):
+    roles = [r.strip().lower() for r in x_authenticated_roles.split(",") if r.strip()]
+    if "admin" not in roles:
+        raise HTTPException(status_code=403, detail="Permisos insuficientes: se requiere rol admin")
 
 @app.post("/login")
 def login(
@@ -56,21 +86,26 @@ def login(
     print(f"\n[AUTH SERVICE] Solicitud de LOGIN recibida para: {request.username}", flush=True)
     verify_gateway_secret(x_gateway_auth_secret)
 
+    identificador = request.username.strip().lower()
+    _check_lock(identificador)
     # Busqueda en MongoDB por email o username
-    user = db.clients.find_one({"$or": [{"email": request.username}, {"username": request.username}]})
+    identificador = request.username.strip().lower()
+    user = db.clients.find_one({"$or": [{"email": identificador}, {"username": identificador}]})
     if user is None or not pwd_context.verify(request.password, user["password"]):
         print(f"[AUTH SERVICE] Fallo de autenticación para: {request.username}", flush=True)
+        _register_failure(identificador)
         raise HTTPException(status_code=401, detail="Credenciales inválidas")
+    FAILED_LOGINS.pop(identificador, None)
 
-    roles = user.get("roles", [user.get("rol", RoleEnum.USER.value)])
+    roles = user.get("roles", [RoleEnum.USER.value])
     # Generacion de token aleatorio seguro
     access_token = secrets.token_urlsafe(32)
     expiration = datetime.now(timezone.utc) + timedelta(minutes=TOKEN_LIFETIMEMINUTES)
 
     SESSIONS[access_token] = {
         "user_id": str(user["_id"]),
-        "username": user.get("email", request.username),
-        "nombre": user.get("nombre", request.username),
+        "username": user["email"],
+        "nombre": user.get("nombre", user["email"]),
         "roles": roles,
         "expires_at": expiration 
     }
@@ -81,7 +116,7 @@ def login(
         "token_type": "bearer",
         "expires_in": TOKEN_LIFETIMEMINUTES * 60,
         "user": {
-            "email": user.get("email", request.username),
+            "email": user["email"],
             "nombre": user.get("nombre", ""),
             "rut": user.get("rut", ""),
             "telefono": user.get("telefono", ""),
@@ -135,75 +170,68 @@ def register(
     x_gateway_auth_secret: str = Header(default="")
 ):
     verify_gateway_secret(x_gateway_auth_secret)
-    if db.clients.find_one({"email": request.email}):
+    email_norm = request.email.strip().lower()
+    if db.clients.find_one({"email": email_norm}):
         raise HTTPException(status_code=409, detail="El correo electrónico ya se encuentra registrado")
 
-    password_hashed = pwd_context.hash(request.password)
     new_user = {
-        "email": request.email,
-        "password": password_hashed,
-        "nombre": request.nombre or request.email.split("@")[0],
+        "email": email_norm,
+        "password": pwd_context.hash(request.password),
+        "nombre": request.nombre or email_norm.split("@")[0],
         "rut": request.rut or "",
         "telefono": request.telefono or "",
-        "roles": [request.rol.value],
+        "roles": [RoleEnum.USER.value],
         "createdAt": datetime.now(timezone.utc).isoformat()
     }
+    try:
+        result = db.clients.insert_one(new_user)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="El correo electrónico ya se encuentra registrado")
 
-    result = db.clients.insert_one(new_user)
-    print(f"[AUTH SERVICE] Nuevo cliente registrado en MongoDB: {request.email}", flush=True)
+    print(f"[AUTH SERVICE] Nuevo cliente registrado en MongoDB: {email_norm}", flush=True)
     return {
         "status": 201,
         "message": "Cliente registrado exitosamente",
         "client": {
             "id": str(result.inserted_id),
-            "email": request.email,
+            "email": email_norm,
             "nombre": new_user["nombre"],
             "roles": new_user["roles"]
             }
     }
 
-@app.get("/register-test")
-def register_test(x_gateway_auth_secret: str = Header(default="demo-instrospection-secret")):
+@app.post("/admin/users")
+def create_user_as_admin(
+    request: AdminCreateUserRequest,
+    x_gateway_auth_secret: str = Header(default=""),
+    x_authenticated_roles: str = Header(default="")
+):
     verify_gateway_secret(x_gateway_auth_secret)
+    verify_admin_role(x_authenticated_roles)
 
-    #pass_user = pwd_context.hash("123456")
-    test_user = {
-        "email": 'correo2.test@ejemplo.cl',
-        "username": "cliente_test",
-        "password": pwd_context.hash("123456"),
-        "nombre": 'Cliente Test',
-        "rut": '12345678-9',
-        "telefono": '+56912345678',
-        "roles": [RoleEnum.USER.value],
+    email_norm = request.email.strip().lower()
+    if db.clients.find_one({"email": email_norm}):
+        raise HTTPException(status_code=409, detail="El correo electrónico ya se encuentra registrado")
+
+    new_user = {
+        "email": email_norm,
+        "password": pwd_context.hash(request.password),
+        "nombre": request.nombre or email_norm.split("@")[0],
+        "rut": request.rut or "",
+        "telefono": request.telefono or "",
+        "roles": [r.value for r in request.roles],
         "createdAt": datetime.now(timezone.utc).isoformat()
     }
 
-    if not db.clients.find_one({"email": test_user["email"]}):
-        db.clients.insert_one(test_user)
-        print("[AUTH SERVICE] Usuario de prueba insertado en MongoDB.", flush=True)
-
-    # admin de prueba
-    # pass_admin = pwd_context.hash("admin123")
-    test_admin = {
-        "email": 'admin@apicoladorada.cl',
-        "username": "admin_apicola",
-        "password": pwd_context.hash("admin123"),
-        "nombre": 'Administrador Apicola',
-        "rut": '11111111-1',
-        "telefono": '+56987654321',
-        "roles": [RoleEnum.USER.value, RoleEnum.ADMIN.value],
-        "createdAt": datetime.now(timezone.utc).isoformat()
-    }
-    if not db.clients.find_one({"email": test_admin["email"]}):
-            db.clients.insert_one(test_admin)
-
+    try:
+        result = db.clients.insert_one(new_user)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="El correo electrónico ya se encuentra registrado")
+    
     return {
         "status": 201,
-        "message": "Usuarios de prueba registrados exitosamente en la base de datos",
-        "usuarios": [
-            {"email": test_user["email"], "roles": test_user["roles"]},
-            {"email": test_admin["email"], "roles": test_admin["roles"]}
-        ]
+        "message": "Usuario creado por administrador",
+        "client": {"id": str(result.inserted_id), "email": email_norm, "roles": new_user["roles"]}
     }
 
 '''@app.get("/health")
@@ -216,4 +244,5 @@ def health(x_gateway_auth_secret: str = Header(default="demo-instrospection-secr
 
 if __name__=="__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=9001)
+    port = int(os.getenv("PORT_AUTH", 9001))
+    uvicorn.run(app, host="0.0.0.0", port=port)

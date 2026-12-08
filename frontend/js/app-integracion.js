@@ -6,6 +6,23 @@ function getSesionActual() {
     const user = userStr ? JSON.parse(userStr) : null;
     return { token, user };
 }
+function limpiarAlertasModal() {
+    const alertaAuth = document.getElementById("alertaAuthModal");
+    const alertaAdmin = document.getElementById("alertaAdminProd");
+    if (alertaAuth) {
+        alertaAuth.className = "alert d-none";
+        alertaAuth.innerText = "";
+    }
+    if (alertaAdmin) {
+        alertaAdmin.className = "alert d-none";
+        alertaAdmin.innerText = "";
+    }
+
+    const formLogin = document.getElementById("formLoginModal");
+    const formRegistro = document.getElementById("formRegistroModal");
+    if (formLogin) formLogin.reset();
+    if (formRegistro) formRegistro.reset();
+}
 
 function refrescarNavbarSesion() {
     const { token, user } = getSesionActual();
@@ -61,6 +78,7 @@ async function loginDesdeModal(event) {
 
         localStorage.setItem("apicola_token", data.access_token);
         localStorage.setItem("apicola_user", JSON.stringify(data.user || { email, roles: ["user"] }));
+        limpiarAlertasModal();
         alerta.className = "alert alert-success py-2";
         alerta.innerText = "Sesión iniciada correctamente.";
         alerta.classList.remove("d-none");
@@ -132,6 +150,10 @@ async function cerrarSesionGlobal() {
     localStorage.removeItem("apicola_token");
     localStorage.removeItem("apicola_user");
     refrescarNavbarSesion();
+    localStorage.removeItem("apicola_token");
+    localStorage.removeItem("apicola_user");
+    refrescarNavbarSesion();
+    limpiarAlertasModal();
     if (typeof actualizarEstadoSesion === "function") actualizarEstadoSesion();
 }
 
@@ -268,4 +290,10 @@ async function consultarPedidoGraphQL(event) {
     }
 }
 
-document.addEventListener("DOMContentLoaded", refrescarNavbarSesion);
+document.addEventListener("DOMContentLoaded", () => {
+    refrescarNavbarSesion();
+    const modalCuenta = document.getElementById("myModal");
+    if (modalCuenta) {
+        modalCuenta.addEventListener("hidden.bs.modal", limpiarAlertasModal);
+    }
+});

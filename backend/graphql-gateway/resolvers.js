@@ -1,8 +1,8 @@
 const fetch = (...args) => import('node-fetch').then(({ default: fetch }) => fetch(...args));
 
-const INVENTORY_SERVICE = process.env.URL_INVENTORY || 'http://127.0.0.1:9002';
-const ORDERS_SERVICE = process.env.URL_ORDERS || 'http://127.0.0.1:9003';
-const BACKEND_SECRET = process.env.BACKEND_SHARED_SECRET || 'sc-backend-secret-2026';
+const INVENTORY_SERVICE = process.env.INVENTORY_SERVICE_URL || 'http://127.0.0.1:9002';
+const ORDERS_SERVICE = process.env.ORDERS_SERVICE_URL || 'http://127.0.0.1:9003';
+const INTERNAL_SECRET = process.env.GRAPHQL_INTERNAL_SECRET || process.env.INTERNAL_SERVICE_SECRET;
 
 const resolvers = {
     Query: {
@@ -12,7 +12,7 @@ const resolvers = {
                     ? `${INVENTORY_SERVICE}/products?categoria=${encodeURIComponent(categoria)}` 
                     : `${INVENTORY_SERVICE}/products`;
                 const res = await fetch(url, {
-                    headers: {'X-Gateway-Secret': BACKEND_SECRET}
+                    headers: {'X-Internal-Secret': INTERNAL_SECRET}
                 });
                 if (!res.ok) {
                     throw new Error(`Error en Inventory Service (HTTP ${res.status})`);
@@ -29,7 +29,8 @@ const resolvers = {
             // 1. Consultar pedido en Orders Service propagando usuario y roles
             const resOrder = await fetch(`${ORDERS_SERVICE}/orders/${encodeURIComponent(orderId)}`, {
                 headers: {
-                    'X-Gateway-Secret': BACKEND_SECRET,
+                    'X-Internal-Secret': INTERNAL_SECRET,
+                    'X-Internal-Caller': 'graphql-gateway',
                     'X-Authenticated-User': context.user || 'guest',
                     'X-Authenticated-Roles': context.roles || ''
                 }
@@ -52,7 +53,7 @@ const resolvers = {
             let productosRelacionados = [];
             try {
                 const resInv = await fetch(`${INVENTORY_SERVICE}/products`, {
-                    headers: { 'X-Gateway-Secret': BACKEND_SECRET }
+                    headers: { 'X-Internal-Secret': INTERNAL_SECRET }
                 });
                 if (resInv.ok) {
                     const invJson = await resInv.json();

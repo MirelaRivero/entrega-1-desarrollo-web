@@ -193,34 +193,34 @@
                             </ul>
                             <div class="tab-content">
                                 <div class="tab-pane fade show active" id="tabLogin">
-                                    <form onsubmit="loginDesdeModal(event)">
+                                    <form onsubmit="loginDesdeModal(event)" autocomplete="off">
                                         <div class="mb-2">
                                             <label class="form-label">Email:</label>
-                                            <input type="email" class="form-control" id="loginEmailModal" value="correo2.test@ejemplo.cl" required>
+                                            <input type="email" class="form-control" id="loginEmailModal" placeholder="Ingresa tu correo" autocomplete="off" required>
                                         </div>
                                         <div class="mb-3">
                                             <label class="form-label">Contraseña:</label>
-                                            <input type="password" class="form-control" id="loginPwdModal" value="123456" required>
+                                            <input type="password" class="form-control" id="loginPwdModal" placeholder="Ingresa tu contraseña" autocomplete="new-password" required>
                                         </div>
                                         <button type="submit" class="btn btn-primary w-100">Ingresar</button>
                                     </form>
                                 </div>
                                 <div class="tab-pane fade" id="tabRegistro">
-                                    <form onsubmit="registrarDesdeModal(event)">
+                                    <form onsubmit="registrarDesdeModal(event)" autocomplete="off">
                                         <div class="mb-2">
-                                            <input type="text" class="form-control" id="regNombreModal" placeholder="Nombre completo" required>
+                                            <input type="text" class="form-control" id="regNombreModal" placeholder="Nombre completo" autocomplete="off" required>
                                         </div>
                                         <div class="mb-2">
-                                            <input type="email" class="form-control" id="regEmailModal" placeholder="Correo electrónico" required>
+                                            <input type="email" class="form-control" id="regEmailModal" placeholder="Correo electrónico" autocomplete="off" required>
                                         </div>
                                         <div class="mb-2">
-                                            <input type="text" class="form-control" id="regRutModal" placeholder="RUT (ej. 12.345.678-5)">
+                                            <input type="text" class="form-control" id="regRutModal" placeholder="RUT (ej. 12.345.678-5)" autocomplete="off">
                                         </div>
                                         <div class="mb-2">
-                                            <input type="tel" class="form-control" id="regTelModal" placeholder="Teléfono (+56912345678)">
+                                            <input type="tel" class="form-control" id="regTelModal" placeholder="Teléfono (+56912345678)" autocomplete="off">
                                         </div>
                                         <div class="mb-3">
-                                            <input type="password" class="form-control" id="regPwdModal" placeholder="Contraseña" required>
+                                            <input type="password" class="form-control" id="regPwdModal" placeholder="Contraseña" autocomplete="new-password" required>
                                         </div>
                                         <button type="submit" class="btn btn-success w-100">Crear Cuenta</button>
                                     </form>

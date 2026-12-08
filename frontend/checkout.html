@@ -10,7 +10,8 @@
         <!-- Archivo de lista compartida -->
         <script src="js/productos.js"></script>
         <script src="js/carrito.js"></script>
-        <script src="js/validaciones.js?v=2"></script>
+        <script src="js/validaciones.js"></script>
+        <script src="js/app-integracion.js?v=3"></script>
     </head>
 
     <body onload="cargarResumenCheckout(); actualizarEstadoSesion();">
@@ -34,8 +35,11 @@
                     <strong>Estado de Sesión:</strong>
                     <span id="textoEstadoSesion" class="badge bg-danger ms-2">No autenticado</span>
                 </div>
-                <button type="button" class="btn btn-sm btn-dark" onclick="iniciarSesionDemo()">
+                <button type="button" class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#myModal">
                     Iniciar Sesión
+                </button>
+                <button type="button" id="btnCerrarSesionCheckout" class="btn btn-sm btn-outline-danger d-none" onclick="cerrarSesionGlobal()">
+                    Cerrar Sesión
                 </button>
             </div>
 
@@ -187,13 +191,29 @@
 
             function actualizarEstadoSesion() {
                 const token = localStorage.getItem("apicola_token");
+                const userStr = localStorage.getItem("apicola_user");
+                const user = userStr ? JSON.parse(userStr) : null;
+
                 const badge = document.getElementById("textoEstadoSesion");
-                if (token) {
+                const btnLogin = document.getElementById("btnAbrirLoginCheckout");
+                const btnLogout = document.getElementById("btnCerrarSesionCheckout");
+
+                if (token && user) {
                     badge.className = "badge bg-success ms-2";
-                    badge.innerText = "Autenticado (Bearer Token activo)";
+                    badge.innerText = `Autenticado como ${user.email}`;
+                    if (btnLogin) btnLogin.classList.add("d-none");
+                    if (btnLogout) btnLogout.classList.remove("d-none");
+
+                    // Rellena datos del formulario si el usuario registrado los tiene
+                    if (user.nombre) document.getElementById("nombre").value = user.nombre;
+                    if (user.email) document.getElementById("email").value = user.email;
+                    if (user.rut) document.getElementById("rut").value = user.rut;
+                    if (user.telefono) document.getElementById("telefono").value = user.telefono;
                 } else {
                     badge.className = "badge bg-danger ms-2";
                     badge.innerText = "No autenticado";
+                    if (btnLogin) btnLogin.classList.remove("d-none");
+                    if (btnLogout) btnLogout.classList.add("d-none");
                 }
             }
 
@@ -235,7 +255,7 @@
                 const btnPagar = document.getElementById("btnConfirmarPedido");
 
                 // Si no hay productos en el carrito el formulario permanece bloqueado
-                if (carrito.lenght === 0) {
+                if (carrito.length === 0) {
                     contenedorLista.innerHTML = `
                         <div class="text-center text-muted py-4">
                             <p>No tienes productos en el carrito</p>
@@ -276,6 +296,16 @@
                 totalTexto.innerText = formatearPrecio(subtotal + COSTO_ENVIO);
             }
 
+            let intentoCompra = null;
+
+            function obtenerClaveIntento(carrito) {
+                const firma = JSON.stringify(carrito.map(i => [i.id, i.cantidad]).sort());
+                if (!intentoCompra || intentoCompra.firma !== firma) {
+                    intentoCompra = { key: crypto.randomUUID(), firma };
+                }
+                return intentoCompra.key;
+            }
+
             async function procesarCompra(event) {
                 // Evita recargar la pagina
                 event.preventDefault();
@@ -284,7 +314,7 @@
                 if (!validarFormularioCheckout()) return;
 
                 const carrito = obtenerCarrito();
-                if (carrito.lenght === 0) {
+                if (carrito.length === 0) {
                     alert("Tu carrito está vacío");
                     return;
                 }
@@ -315,12 +345,17 @@
                     }))
                 };
 
+                const idemKey = obtenerClaveIntento(carrito);
+                const btn = document.getElementById("btnConfirmarPedido");
+                btn.disabled = true;
+
                 try {
                     const response = await fetch(`${API_GATEWAY_URL}/api/v1/orders/orders`, {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json",
-                            "Authorization": `Bearer ${token}`
+                            "Authorization": `Bearer ${token}`,
+                            "Idempotency-Key": idemKey
                         },
                         body: JSON.stringify(payload)
                     });
@@ -331,6 +366,7 @@
                         return;
                     }
 
+                    intentoCompra = null;                       
                     document.getElementById("numOrden").innerText = `#${result.order.orderId}`;
                     const modalExito = new bootstrap.Modal(document.getElementById('modalExitoCompra'));
                     modalExito.show();
@@ -338,12 +374,14 @@
                 } catch (error) {
                     console.error("Error enviando pedido:", error);
                     alert("Error de conexión con el API Gateway.");
+                } finally {
+                    btn.disabled = false;                       
                 }
             }
 
             function volverAlCatalogo() {
                 window.location.href = "productos.html";
-            }
+            }   
         </script>
     </body>
 </html>

@@ -1,46 +1,80 @@
 from fastapi import FastAPI, HTTPException, Header
 from pymongo import MongoClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from dotenv import load_dotenv
 from typing import Optional
 import secrets
 import os
+    
+load_dotenv()
 
 app = FastAPI(title="Inventory Service")
 
 # conexion a MongoDB
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
-BACKEND_SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "sc-backend-secret-2026")
+DB_INVENTORY = os.getenv("DB_INVENTORY", "apicola_inventory")
+GATEWAY_BACKEND_SECRET = os.getenv("GATEWAY_BACKEND_SECRET")
+ORDERS_INTERNAL_SECRET = os.getenv("ORDERS_INTERNAL_SECRET")
+GRAPHQL_INTERNAL_SECRET = os.getenv("GRAPHQL_INTERNAL_SECRET")
+
+if not GATEWAY_BACKEND_SECRET or not ORDERS_INTERNAL_SECRET or not GRAPHQL_INTERNAL_SECRET:
+    raise RuntimeError("Faltan secretos de entorno en inventory.py")
 
 client = MongoClient(MONGO_URI)
-db = client["apicola_dorada"]
+db = client[DB_INVENTORY]
 
-def verify_backend_secret(x_gateway_secret: str):
-    if not secrets.compare_digest(x_gateway_secret, BACKEND_SHARED_SECRET):
-        print("[INVENTORY BACKEND] BLOQUEADO: Secreto de Gateway inválido (HTTP 403).", flush=True)
-        raise HTTPException(status_code=403, detail="Acceso denegado: Secreto de Gateway inválido")
+db.products.create_index("productId", unique=True)
+
+'''def verify_gateway_or_internal(x_gateway_secret: str, x_internal_secret: str):
+    ok_gw = bool(x_gateway_secret) and secrets.compare_digest(x_gateway_secret, GATEWAY_BACKEND_SECRET)
+    ok_int = bool(x_internal_secret) and secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET)
+    if not (ok_gw or ok_int):
+        raise HTTPException(status_code=403, detail="Acceso denegado: Credencial de comunicación inválida")'''
+
+def _eq(a, b):
+    return bool(a) and secrets.compare_digest(a, b)
+
+def verify_gateway_or_internal(x_gateway_secret: str, x_internal_secret: str):
+    if not (_eq(x_gateway_secret, GATEWAY_BACKEND_SECRET)
+            or _eq(x_internal_secret, ORDERS_INTERNAL_SECRET)
+            or _eq(x_internal_secret, GRAPHQL_INTERNAL_SECRET)):
+        raise HTTPException(status_code=403, detail="Acceso denegado: Credencial de comunicación inválida")
+
+def verify_internal_only(x_internal_secret: str):
+    if not _eq(x_internal_secret, ORDERS_INTERNAL_SECRET):
+        raise HTTPException(status_code=403, detail="Acceso denegado: Operación reservada a servicios internos")
+
+'''def verify_internal_only(x_internal_secret: str):
+    if not x_internal_secret or not secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET):
+        raise HTTPException(status_code=403, detail="Acceso denegado: Operación reservada a servicios internos")'''
 
 def verify_admin_role(x_authenticated_roles: str):
     roles = [r.strip().lower() for r in x_authenticated_roles.split(",") if r.strip()]
     if "admin" not in roles:
         print(f"[INVENTORY BACKEND] BLOQUEADO: Rol insuficiente ({roles}). Se requiere 'admin'.", flush=True)
         raise HTTPException(status_code=403, detail="Permisos insuficientes: se requiere rol admin")
+    
 class ProductSchema(BaseModel):
     productId: int
     nombre: str
-    precio: int
-    stock: int
+    precio: int = Field(gt=0, description="El precio debe ser mayor a 0")
+    stock: int = Field(ge=0, description="El stock no puede ser negativo")
     categoria: str
     destacado: bool = False
     descripcion: Optional[str] = None
     imagen: Optional[str]= None
 
+class StockAdjustSchema(BaseModel):
+    cantidad: int = Field(gt=0)
+
 @app.get("/products")
 def get_products(
     categoria: Optional[str] = None, 
     destacado: Optional[bool] = None, 
-    x_gateway_secret: str = Header(default="")
+    x_gateway_secret: str = Header(default=""),
+    x_internal_secret: str = Header(default="")
 ):
-    verify_backend_secret(x_gateway_secret)
+    verify_gateway_or_internal(x_gateway_secret, x_internal_secret)
     query = {}
     if categoria and categoria != "todos":
         query["categoria"] = categoria
@@ -51,31 +85,9 @@ def get_products(
     print(f"[INVENTORY BACKEND] Consulta catálogo -> {len(products)} productos devueltos.", flush=True)
     return {"status": 200, "products": products}
 
-@app.get("/products/seed")
-def seed_products(x_gateway_secret: str = Header(default="sc-backend-secret-2026")):
-    verify_backend_secret(x_gateway_secret)
-    db.products.delete_many({})
-    try:
-        db.products.drop_indexes()
-    except Exception:
-        pass
-
-    productos_iniciales = [
-        { "productId": 1, "nombre": 'Miel de Ulmo', "categoria": 'mieles', "precio": 6500, "descripcion": 'Aroma floral pronunciado y textura cremosa única.', "imagen": 'img/mieles/miel1.png', "destacado": True, "stock": 30 },
-        { "productId": 2, "nombre": 'Miel de Multifloral', "categoria": 'mieles', "precio": 5900, "descripcion": 'Proveniente del bosque nativo, suave y balanceada.', "imagen": 'img/mieles/miel2.png', "destacado": True, "stock": 45 },
-        { "productId": 3, "nombre": 'Miel de Quillay', "categoria": 'mieles', "precio": 6200, "descripcion": 'Sabor ambarino intenso, ideal para endulzar infusiones.', "imagen": 'img/mieles/miel3.png', "destacado": True, "stock": 25 },
-        { "productId": 4, "nombre": 'Miel de Propóleo', "categoria": 'mieles', "precio": 7000, "descripcion": 'Concentrado natural con propiedades antibacterianas.', "imagen": 'img/mieles/miel4.png', "destacado": True, "stock": 15 },
-        { "productId": 5, "nombre": 'Pack Degustación 3 Mieles', "categoria": 'packs', "precio": 15990, "descripcion": 'Incluye frascos de Multiforal, Quillay y Propóleo.', "imagen": 'img/packs/pack1.png', "destacado": False, "stock": 10 },
-        { "productId": 6, "nombre": 'Propóleo en Gotas 30 ml', "categoria": 'derivados', "precio": 4500, "descripcion": 'Tintura de propóleo natural para reforzar defensas.', "imagen": 'img/derivados/propo1.png', "destacado": False, "stock": 60 },
-        { "productId": 7, "nombre": 'Polen Granulado 250g', "categoria": 'derivados', "precio": 5200, "descripcion": 'Mezcla de mieles con propiedades antioxidantes y antibacterianas.', "imagen": 'img/derivados/polen1.png', "destacado": False, "stock": 40 }
-    ]
-    db.products.insert_many(productos_iniciales)
-    print("[INVENTORY BACKEND] Base de datos de productos restaurada (7 ítems).", flush=True)
-    return {"status": 201, "message": "Productos insertados exitosamente", "count": len(productos_iniciales)}
-
 @app.get("/products/{product_id}")
-def get_product(product_id: int, x_gateway_secret: str = Header(default="")):
-    verify_backend_secret(x_gateway_secret)
+def get_product(product_id: int, x_gateway_secret: str = Header(default=""), x_internal_secret: str = Header(default="")):
+    verify_gateway_or_internal(x_gateway_secret, x_internal_secret)
     product = db.products.find_one({"productId": product_id}, {"_id": 0})
     if not product:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
@@ -87,18 +99,56 @@ def create_product(
     x_gateway_secret: str = Header(default=""),
     x_authenticated_roles: str = Header(default="")
 ):
-    verify_backend_secret(x_gateway_secret)
+    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret, GATEWAY_BACKEND_SECRET):
+        raise HTTPException(status_code=403, detail="Acceso denegado: Secreto de Gateway inválido")
     verify_admin_role(x_authenticated_roles)
 
     if db.products.find_one({"productId": product.productId}):
-        raise HTTPException(status_code=404, detail="El producto ya existe")
+        raise HTTPException(status_code=409, detail="El producto ya existe")
 
     product_dict = product.model_dump()
     db.products.insert_one(product_dict)
     product_dict.pop("_id", None)
     print(f"[INVENTORY BACKEND] Producto creado por admin: {product.nombre}", flush=True)
     return {"status": 201, "message": "Producto creado exitosamente", "product": product_dict}
+
+@app.patch("/products/{product_id}/decrement-stock")
+def decrement_stock(
+    product_id: int,
+    payload: StockAdjustSchema,
+    x_internal_secret: str = Header(default="")
+):
+    # Operación estrictamente interna + actualizacion
+    verify_internal_only(x_internal_secret)
+    
+    result = db.products.update_one(
+        {"productId": product_id, "stock": {"$gte": payload.cantidad}},
+        {"$inc": {"stock": -payload.cantidad}}
+    )
+    if result.modified_count == 0:
+        raise HTTPException(status_code=409, detail=f"Stock insuficiente o producto {product_id} no encontrado")
+
+    prod_actualizado = db.products.find_one({"productId": product_id}, {"_id": 0})
+    return {"status": 200, "productId": product_id, "nuevoStock": prod_actualizado["stock"]}
+
+@app.patch("/products/{product_id}/restock")
+def restock(
+    product_id: int,
+    payload: StockAdjustSchema,
+    x_internal_secret: str = Header(default="")
+):
+    verify_internal_only(x_internal_secret)
+    result = db.products.update_one(
+        {"productId": product_id},
+        {"$inc": {"stock": payload.cantidad}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail=f"Producto {product_id} no encontrado")
+    prod = db.products.find_one({"productId": product_id}, {"_id": 0})
+    return {"status": 200, "productId": product_id, "nuevoStock": prod["stock"]}
+
 # Ejecucion en puerto 9002
 if __name__=="__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=9002)
+    port = int(os.getenv("PORT_INVENTORY", 9002))
+    uvicorn.run(app, host="0.0.0.0", port=port)
