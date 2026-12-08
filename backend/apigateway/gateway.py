@@ -1,14 +1,20 @@
 import os
 import re
 import httpx
+import uuid
+import time
+from collections import defaultdict, deque
 from typing import Optional
 from dotenv import load_dotenv
+from secrets_loader import load_secrets
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 load_dotenv()
+load_secrets("gateway")
 
+CORR_RE = re.compile(r"^[A-Za-z0-9\-]{8,64}$")
 app = FastAPI(title="Local API Gateway - Apícola Dorada")
 
 ALLOWED_ORIGINS = [
@@ -21,7 +27,8 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"]
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-ID"],
+    expose_headers=["X-Correlation-ID"],
 )
 
 security = HTTPBearer(auto_error=False)
@@ -39,8 +46,21 @@ GATEWAY_BACKEND_SECRET = os.getenv("GATEWAY_BACKEND_SECRET")
 if not AUTH_INTROSPECTION_SECRET or not GATEWAY_BACKEND_SECRET:
     raise RuntimeError("Faltan AUTH_INTROSPECTION_SECRET o GATEWAY_BACKEND_SECRET en .env")
 
+# Rate limiting simple por IP (60 requests cada 60 segundos)
+RATE_LIMIT_MAX = int(os.getenv("RATE_LIMIT_MAX", "60"))
+RATE_LIMIT_WINDOW = 60
+REQUEST_LOG = defaultdict(deque)
+
+def check_rate_limit(client_ip: str):
+    now = time.monotonic()
+    ventana = REQUEST_LOG[client_ip]
+    while ventana and now - ventana[0] > RATE_LIMIT_WINDOW:
+        ventana.popleft()
+    if len(ventana) >= RATE_LIMIT_MAX:
+        raise HTTPException(status_code=429, detail="Demasiadas solicitudes al API Gateway; intenta en unos segundos.")
+    ventana.append(now)
+
 ALLOWED_ROUTES = [
-    ("GET", "inventory", re.compile(r"^products$"), "public"),
     ("GET", "inventory", re.compile(r"^products/\d+$"), "public"),
     ("GET", "orders", re.compile(r"orders"), "authenticated"),
     ("POST", "inventory", re.compile(r"^products$"), "admin"),
@@ -55,6 +75,8 @@ ALLOWED_ROUTES = [
     ("GET", "payments", re.compile(r"^transactions/[A-Za-z0-9\-]+$"), "authenticated"),
     ("POST", "graphql", re.compile(r"^graphql$"), "authenticated"),
 ]
+
+
 
 def match_route_policy(method: str, service: str, path: str) -> Optional[str]:
     if ".." in path or path.startswith("/"):
@@ -78,6 +100,9 @@ async def authenticate_client(credentials: Optional[HTTPAuthorizationCredentials
     except httpx.RequestError:
         raise HTTPException(status_code=502, detail="Error consultando Authentication Service")
 
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Authentication Service respondió HTTP {response.status_code}")
+
     identity = response.json()
     if not identity.get("active", False):
         raise HTTPException(status_code=401, detail="Token inválido o expirado")
@@ -99,6 +124,10 @@ async def proxy(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)
 ):
+    # Verificar límite de velocidad
+    client_ip = request.client.host if request.client else "unknown"
+    check_rate_limit(client_ip)
+
     policy = match_route_policy(request.method, service, path)
     if policy is None:
         raise HTTPException(status_code=403, detail="Ruta o método no permitido por la política del API Gateway")
@@ -140,6 +169,12 @@ async def proxy(
     if idem:
         headers["Idempotency-Key"] = idem
 
+    corr = request.headers.get("x-correlation-id", "")
+    if not CORR_RE.match(corr):
+        corr = str(uuid.uuid4())
+    headers["X-Correlation-ID"] = corr
+    print(f"[GATEWAY] corr={corr} {request.method} {service}/{path} policy={policy}", flush=True)
+
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             res = await client.request(
@@ -155,7 +190,8 @@ async def proxy(
     return Response(
         content=res.content,
         status_code=res.status_code,
-        headers={"content-type": res.headers.get("content-type", "application/json")}
+        headers={"content-type": res.headers.get("content-type", "application/json"),
+                 "X-Correlation-ID": corr}
     )
 
 if __name__  == "__main__":

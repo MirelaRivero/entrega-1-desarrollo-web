@@ -1,0 +1,53 @@
+# Administrador de secretos - Apícola Dorada
+# Vault en modo DEV (almacenamiento en memoria, sin TLS). Solo para entorno local/académico.
+#
+# Uso:
+#   docker compose -f docker-compose.vault.yml up -d
+#   docker compose -f docker-compose.vault.yml logs vault-init     (ver resultado de la inicialización)
+#
+# Si se reinicia el contenedor "vault", se pierde todo (modo dev):
+#   vuelve a ejecutar "up -d" (vault-init se ejecuta de nuevo) y reinicia los microservicios.
+
+services:
+  vault:
+    image: hashicorp/vault:1.17
+    container_name: apicola-vault
+    command: ["server", "-dev"]
+    cap_add:
+      - IPC_LOCK
+    env_file:
+      - ./vault/root.env            # VAULT_DEV_ROOT_TOKEN_ID (no se versiona)
+    environment:
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+      VAULT_ADDR: "http://127.0.0.1:8200"
+    ports:
+      - "127.0.0.1:8200:8200"       # expuesto solo en localhost
+    volumes:
+      - ./vault/logs:/vault/logs    # audit log (evidencia)
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  vault-init:
+    image: hashicorp/vault:1.17
+    container_name: apicola-vault-init
+    depends_on:
+      vault:
+        condition: service_healthy
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # para que vault/creds quede legible por tu usuario
+    env_file:
+      - ./vault/root.env
+    environment:
+      VAULT_ADDR: "http://vault:8200"
+      # URI de Mongo que recibirán los servicios desde Vault.
+      # Servicios ejecutados en el host: mongodb://localhost:27017/
+      # Servicios ejecutados en Docker (misma red): mongodb://mongo:27017/
+      MONGO_URI_SERVICES: "${MONGO_URI_SERVICES:-mongodb://localhost:27017/}"
+    entrypoint: ["/bin/sh", "/vault/init/init-vault.sh"]
+    volumes:
+      - ./vault/init:/vault/init:ro
+      - ./vault/policies:/vault/policies:ro
+      - ./vault/creds:/vault/creds
+    restart: "no"

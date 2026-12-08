@@ -45,6 +45,7 @@ const typeDefs = gql`
         estadoPago: String
         creadoEn: String
         productosCatalogoRelacionados: [Producto!]
+        inventarioDisponible: Boolean!
     }
 
     type Query {

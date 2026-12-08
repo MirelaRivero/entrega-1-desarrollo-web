@@ -1,7 +1,17 @@
 backend/.env
-# Secretos y variables de entorno
+# Secretos y variables de entorno (permite .env.example y root.env.example)
 .env
 *.env
+!.env.example
+!*.env.example
+backend/.env
+backend/vault/root.env
+
+# Credenciales y logs generados por HashiCorp Vault
+backend/vault/creds/*.json
+backend/vault/logs/*.log
+!backend/vault/creds/.gitkeep
+!backend/vault/logs/.gitkeep
 
 # Dependencias de node
 node_modules/

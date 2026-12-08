@@ -4,21 +4,23 @@ import secrets
 from datetime import datetime, timezone
 #from typing import Optional
 from dotenv import load_dotenv
+from secrets_loader import load_secrets
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
 load_dotenv()
+load_secrets("payments")
 
 app = FastAPI(title="Payments Service - Apícola Dorada")
 
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
 DB_PAYMENTS = os.getenv("DB_PAYMENTS", "apicola_payments")
 GATEWAY_BACKEND_SECRET = os.getenv("GATEWAY_BACKEND_SECRET")
-INTERNAL_SERVICE_SECRET = os.getenv("INTERNAL_SERVICE_SECRET")
+ORDERS_INTERNAL_SECRET = os.getenv("ORDERS_INTERNAL_SECRET")
 
-if not GATEWAY_BACKEND_SECRET or not INTERNAL_SERVICE_SECRET:
+if not GATEWAY_BACKEND_SECRET or not ORDERS_INTERNAL_SECRET:
     raise RuntimeError("Faltan secretos de entorno en payments.py")
 
 client = MongoClient(MONGO_URI)
@@ -38,14 +40,19 @@ class PaymentProcessRequest(BaseModel):
     metodoPago: str = "webpay"
     simularRechazo: bool = False
 
-
+@app.middleware("http")
+async def log_payments(request, call_next):
+    corr = request.headers.get("x-correlation-id", "-")
+    print(f"[PAYMENTS] corr={corr} {request.method} {request.url.path}", flush=True)
+    return await call_next(request)
+    
 @app.post("/transactions")
 def process_payment(
     req: PaymentProcessRequest,
     x_internal_secret: str = Header(default="")
 ):
     # Solo servicios internos (Orders) pueden registrar cobros
-    if not x_internal_secret or not secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET):
+    if not x_internal_secret or not secrets.compare_digest(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Acceso denegado: Solo servicios internos pueden procesar pagos")
 
     tx_existente = db.transactions.find_one({"orderId": req.orderId, "estado": "Aprobado"}, {"_id": 0})
@@ -129,7 +136,7 @@ def void_payment(
     x_internal_secret: str = Header(default="")
 ):
     # Solo servicios internos (en este caso Orders) puede anular cobros
-    if not x_internal_secret or not secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET):
+    if not x_internal_secret or not secrets.compare_digest(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Acceso denegado: Solo servicios internos pueden anular pagos")
 
     result = db.transactions.update_one(

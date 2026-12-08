@@ -1,5 +1,5 @@
 import requests
-from seed_db import restaurar_todo
+from backend.seed_db import restaurar_todo
 
 GATEWAY = "http://localhost:9000"
 ORDERS_DIRECT = "http://127.0.0.1:9003"

@@ -7,7 +7,6 @@ const INTERNAL_SECRET = process.env.GRAPHQL_INTERNAL_SECRET || process.env.INTER
 const resolvers = {
     Query: {
         catalogoProductos: async (_, { categoria }) => {
-            try {
                 const url = categoria
                     ? `${INVENTORY_SERVICE}/products?categoria=${encodeURIComponent(categoria)}` 
                     : `${INVENTORY_SERVICE}/products`;
@@ -19,10 +18,6 @@ const resolvers = {
                 }
                 const json = await res.json();
                 return json.products || [];
-            } catch (error) {
-                console.error('Error consultando catalogo en GraphQL:', error);
-                return [];
-            }
         },
 
         resumenPedido: async (_, { orderId }, context) => {
@@ -51,6 +46,7 @@ const resolvers = {
 
             // 2. Agregación con segundo subsistema (Inventory Service)
             let productosRelacionados = [];
+            let inventarioDisponible = true;
             try {
                 const resInv = await fetch(`${INVENTORY_SERVICE}/products`, {
                     headers: { 'X-Internal-Secret': INTERNAL_SECRET }
@@ -59,14 +55,18 @@ const resolvers = {
                     const invJson = await resInv.json();
                     const idsPedido = new Set((order.items || []).map(i => i.productId));
                     productosRelacionados = (invJson.products || []).filter(p => idsPedido.has(p.productId));
+                } else {
+                    inventarioDisponible = false;
                 }
             } catch (err) {
+                inventarioDisponible = false;
                 console.error('[GRAPHQL] Advertencia: Inventory Service no respondió durante agregación:', err.message);
             }
 
             return {
                 ...order,
-                productosCatalogoRelacionados: productosRelacionados
+                productosCatalogoRelacionados: productosRelacionados,
+                inventarioDisponible
             };
         }
     }

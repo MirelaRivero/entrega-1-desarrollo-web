@@ -35,7 +35,7 @@
                     <strong>Estado de Sesión:</strong>
                     <span id="textoEstadoSesion" class="badge bg-danger ms-2">No autenticado</span>
                 </div>
-                <button type="button" class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#myModal">
+                <button type="button" class="btn btn-sm btn-dark" data-bs-toggle="modal" data-bs-target="#myModal" id="btnAbrirLoginCheckout">
                     Iniciar Sesión
                 </button>
                 <button type="button" id="btnCerrarSesionCheckout" class="btn btn-sm btn-outline-danger d-none" onclick="cerrarSesionGlobal()">
@@ -54,22 +54,22 @@
                         <div class="row g-3 mb-4">
                             <div class="col-sm-6">
                                 <label for="nombre" class="form-label">Nombre Completo *</label>
-                                <input type="text" class="form-control" id="nombre" required value="Cliente Test">
+                                <input type="text" class="form-control" id="nombre" required placeholder="Cliente Test">
                                 <div class="invalid-feedback"></div>
                             </div>
                             <div class="col-sm-6">
                                 <label for="rut" class="form-label">RUT *</label>
-                                <input type="text" class="form-control" id="rut" required value="12.345.678-9">
+                                <input type="text" class="form-control" id="rut" required placeholder="12.345.678-9">
                                 <div class="invalid-feedback"></div>
                             </div>
                             <div class="col-sm-6">
                                 <label for="email" class="form-label">Correo Electrónico *</label>
-                                <input type="email" class="form-control" id="email" required value="correo@ejemplo.com">
+                                <input type="email" class="form-control" id="email" required placeholder="correo@ejemplo.com">
                                 <div class="invalid-feedback"></div>
                             </div>
                             <div class="col-sm-6">
                                 <label for="telefono" class="form-label">Teléfono *</label>
-                                <input type="tel" class="form-control" id="telefono" required value="+56912345678">
+                                <input type="tel" class="form-control" id="telefono" required placeholder="+56912345678">
                                 <div class="invalid-feedback"></div>
                             </div>
                         </div>
@@ -81,7 +81,7 @@
                         <div class="row g-3 mb-4">
                             <div class="col-12">
                                 <label for="direccion" class="form-label">Calle y Número *</label>
-                                <input type="text" class="form-control" id="direccion" required value="Av. Providencia 1234">
+                                <input type="text" class="form-control" id="direccion" required placeholder="Av. Providencia 1234">
                                 <div class="invalid-feedback"></div>
                             </div>
                             <div class="col-sm-6">
@@ -97,7 +97,7 @@
                             </div>
                             <div class="col-sm-6">
                                 <label for="comuna" class="form-label">Comuna *</label>
-                                <input type="text" class="form-control" id="comuna" required value="Santiago">
+                                <input type="text" class="form-control" id="comuna" required placeholder="Santiago">
                                 <div class="invalid-feedback"></div>
                             </div>
                         </div>
@@ -113,7 +113,17 @@
                                 <input id="transferencia" name="metodoPago" type="radio" class="form-check-input" required>
                                 <label class="form-check-label fw-semibold" for="transferencia">Transferencia</label>
                             </div>
+                            <!-- Opción Sandbox -->
+                            <div class="form-check mb-2 p-2 bg-light border rounded" id="boxSandbox">
+                                <input class="form-check-input ms-1" type="checkbox" id="chkSimularRechazo">
+                                <label class="form-check-label ms-2 text-danger fw-semibold" for="chkSimularRechazo">
+                                    [SANDBOX] Simular rechazo de pago
+                                </label>
+                            </div>
                         </div>
+
+                        <!-- Contenedor de errores en pantalla (reemplaza alert) -->
+                        <div id="alertaErrorCheckout" class="alert alert-danger d-none mt-3" role="alert"></div>
 
                         <button class="w-100 btn btn-primary btn-lg mt-4 py-3 fw-bold" type="submit" id="btnConfirmarPedido">
                             Confirmar y Pagar
@@ -181,6 +191,99 @@
             </div>
         </footer>
 
+        <!-- Modal Cuenta, Registro y Panel Admin -->
+        <div class="modal fade" id="myModal" tabindex="-1">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold">Cuenta de Cliente / Administración</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="alertaAuthModal" class="alert d-none" role="alert"></div>
+
+                        <!-- Vista cuando ya hay sesión activa -->
+                        <div id="panelUsuarioLogueado" class="d-none">
+                            <div class="p-3 bg-light rounded mb-3" id="infoUsuarioModal"></div>
+                            <button type="button" class="btn btn-outline-danger w-100 mb-3" onclick="cerrarSesionGlobal()">
+                                Cerrar Sesión (Revocar Token)
+                            </button>
+                            <hr>
+                            <h6 class="fw-bold">Gestión de Inventario (Solo Rol Admin)</h6>
+                            <form onsubmit="crearProductoAdmin(event)" class="row g-2">
+                                <div class="col-4">
+                                    <input type="number" id="adminProdId" class="form-control form-control-sm" placeholder="ID (ej. 8)" required>
+                                </div>
+                                <div class="col-8">
+                                    <input type="text" id="adminProdNombre" class="form-control form-control-sm" placeholder="Nombre producto" required>
+                                </div>
+                                <div class="col-4">
+                                    <select id="adminProdCat" class="form-select form-select-sm">
+                                        <option value="mieles">mieles</option>
+                                        <option value="packs">packs</option>
+                                        <option value="derivados">derivados</option>
+                                    </select>
+                                </div>
+                                <div class="col-4">
+                                    <input type="number" id="adminProdPrecio" class="form-control form-control-sm" placeholder="Precio" required>
+                                </div>
+                                <div class="col-4">
+                                    <input type="number" id="adminProdStock" class="form-control form-control-sm" placeholder="Stock" required>
+                                </div>
+                                <div class="col-12">
+                                    <button type="submit" class="btn btn-warning btn-sm w-100 fw-bold">Crear Producto en Inventory</button>
+                                </div>
+                            </form>
+                            <div id="alertaAdminProd" class="alert d-none"></div>
+                        </div>
+
+                        <!-- Vista cuando no hay sesión -->
+                        <div id="panelFormulariosAuth">
+                            <ul class="nav nav-tabs mb-3" role="tablist">
+                                <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabLogin" type="button">Iniciar Sesión</button></li>
+                                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabRegistro" type="button">Registrarse</button></li>
+                            </ul>
+                            <div class="tab-content">
+                                <div class="tab-pane fade show active" id="tabLogin">
+                                    <form onsubmit="loginDesdeModal(event)" autocomplete="off">
+                                        <div class="mb-2">
+                                            <label class="form-label">Email:</label>
+                                            <input type="email" class="form-control" id="loginEmailModal" placeholder="Ingresa tu correo" autocomplete="off" required>
+                                        </div>
+                                        <div class="mb-3">
+                                            <label class="form-label">Contraseña:</label>
+                                            <input type="password" class="form-control" id="loginPwdModal" placeholder="Ingresa tu contraseña" autocomplete="new-password" required>
+                                        </div>
+                                        <button type="submit" class="btn btn-primary w-100">Ingresar</button>
+                                    </form>
+                                </div>
+                                <div class="tab-pane fade" id="tabRegistro">
+                                    <form onsubmit="registrarDesdeModal(event)" autocomplete="off">
+                                        <div class="mb-2">
+                                            <input type="text" class="form-control" id="regNombreModal" placeholder="Nombre completo" autocomplete="off" required>
+                                        </div>
+                                        <div class="mb-2">
+                                            <input type="email" class="form-control" id="regEmailModal" placeholder="Correo electrónico" autocomplete="off" required>
+                                        </div>
+                                        <div class="mb-2">
+                                            <input type="text" class="form-control" id="regRutModal" placeholder="RUT (ej. 12.345.678-5)" autocomplete="off" required>
+                                        </div>
+                                        <div class="mb-2">
+                                            <input type="tel" class="form-control" id="regTelModal" placeholder="Teléfono (+56912345678)" autocomplete="off" required>
+                                        </div>
+                                        <div class="mb-3">
+                                            <input type="password" class="form-control" id="regPwdModal" placeholder="Contraseña" autocomplete="new-password" required>
+                                        </div>
+                                        <button type="submit" class="btn btn-success w-100">Crear Cuenta</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- Logica necesaria para el checkout -->
         <script>
             const COSTO_ENVIO = 3500;
@@ -214,35 +317,6 @@
                     badge.innerText = "No autenticado";
                     if (btnLogin) btnLogin.classList.remove("d-none");
                     if (btnLogout) btnLogout.classList.add("d-none");
-                }
-            }
-
-            async function iniciarSesionDemo() {
-                try {
-                    // Asegura que el usuario de prueba exista en MongoDB
-                    //await fetch(`${API_GATEWAY_URL}/api/v1/auth/register-test`);
-
-                    // Inicia sesión pasando por el API Gateway -> Auth Service
-                    const resp = await fetch(`${API_GATEWAY_URL}/api/v1/auth/login`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            username: "correo2.test@ejemplo.cl",
-                            password: "123456"
-                        })
-                    });
-
-                    const data = await resp.json();
-                    if (!resp.ok) {
-                        alert("Error iniciando sesión: " + (data.detail || "Error desconocido"));
-                        return;
-                    }
-
-                    localStorage.setItem("apicola_token", data.access_token);
-                    actualizarEstadoSesion();
-                } catch (err) {
-                    console.error(err);
-                    alert("No se pudo conectar con el API Gateway en " + API_GATEWAY_URL);
                 }
             }
 
@@ -306,22 +380,35 @@
                 return intentoCompra.key;
             }
 
+            function mostrarErrorCheckout(mensaje) {
+                const alerta = document.getElementById("alertaErrorCheckout");
+                if (!alerta) return;
+                if (!mensaje) {
+                    alerta.classList.add("d-none");
+                    alerta.innerText = "";
+                    return;
+                }
+                alerta.innerText = mensaje;
+                alerta.classList.remove("d-none");
+            }
+
             async function procesarCompra(event) {
                 // Evita recargar la pagina
                 event.preventDefault();
+                mostrarErrorCheckout(null);
 
                 // Ejecutar validaciones
                 if (!validarFormularioCheckout()) return;
 
                 const carrito = obtenerCarrito();
                 if (carrito.length === 0) {
-                    alert("Tu carrito está vacío");
+                    mostrarErrorCheckout("Tu carrito está vacío");
                     return;
                 }
 
                 const token = localStorage.getItem("apicola_token");
                 if (!token) {
-                    alert("Primero debes iniciar sesión arriba para obtener tu Bearer Token.");
+                    mostrarErrorCheckout("Primero debes iniciar sesión arriba para obtener tu Bearer Token.");
                     return;
                 }
 
@@ -346,6 +433,7 @@
                 };
 
                 const idemKey = obtenerClaveIntento(carrito);
+                const corr = crypto.randomUUID();
                 const btn = document.getElementById("btnConfirmarPedido");
                 btn.disabled = true;
 
@@ -355,14 +443,27 @@
                         headers: {
                             "Content-Type": "application/json",
                             "Authorization": `Bearer ${token}`,
-                            "Idempotency-Key": idemKey
+                            "Idempotency-Key": idemKey,
+                            "X-Correlation-ID": corr
                         },
                         body: JSON.stringify(payload)
                     });
 
                     const result = await response.json();
                     if (!response.ok) {
-                        alert("Error desde API Gateway: " + (result.detail || response.status));
+                        const msgs = {
+                            401: "Tu sesión expiró. Inicia sesión nuevamente; tu carrito se conservó.",
+                            402: "El pago fue rechazado. No se realizó ningún cobro.",
+                            409: result.detail || "Stock insuficiente. Ajusta tu carrito.",
+                            502: "Un servicio no respondió. Puedes reintentar: no se duplicará el pedido."
+                        };
+                        if (response.status === 401) {
+                            localStorage.removeItem("apicola_token");
+                            localStorage.removeItem("apicola_user");
+                            if (typeof refrescarNavbarSesion === "function") refrescarNavbarSesion();
+                            actualizarEstadoSesion();
+                        }
+                        mostrarErrorCheckout(`${msgs[response.status] || result.detail} (ref: ${corr})`);
                         return;
                     }
 
@@ -373,7 +474,7 @@
                     localStorage.removeItem('carritoMiel');
                 } catch (error) {
                     console.error("Error enviando pedido:", error);
-                    alert("Error de conexión con el API Gateway.");
+                    mostrarErrorCheckout(`Error de conexión con el API Gateway. Puedes reintentar sin duplicar el pedido (ref: ${corr}).`);
                 } finally {
                     btn.disabled = false;                       
                 }

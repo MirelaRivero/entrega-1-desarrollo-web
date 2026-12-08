@@ -5,24 +5,26 @@ const dotenv = require('dotenv');
 
 dotenv.config({ path: '../.env' });
 
-const typeDefs = require('./schema');
-const resolvers = require('./resolvers');
+const { loadSecrets } = require('./vaultSecrets');
 
 const PORT = process.env.PORT_GRAPHQL || 9004;
-const GATEWAY_BACKEND_SECRET = process.env.GATEWAY_BACKEND_SECRET;
-const INTERNAL_SERVICE_SECRET = process.env.INTERNAL_SERVICE_SECRET;
 const MAX_QUERY_DEPTH = 4;
-
-if (!GATEWAY_BACKEND_SECRET || !INTERNAL_SERVICE_SECRET) {
-    throw new Error('Faltan GATEWAY_BACKEND_SECRET o INTERNAL_SERVICE_SECRET en .env');
-}
+const MAX_QUERY_FIELDS = 40;
 
 // Regla personalizada para rechazar consultas que excedan el límite de profundidad
-function depthLimitRule(maxDepth) {
+function querySecurityRule(maxDepth, maxFields) {
     return function (context) {
         return {
             Document(node) {
-                function checkDepth(selectionSet, currentDepth) {
+                const fragments = {};
+                for (const def of node.definitions) {
+                    if (def.kind === 'FragmentDefinition') {
+                        fragments[def.name.value] = def;
+                    }
+                }
+
+                let totalFields = 0;
+                function inspectSelectionSet(selectionSet, currentDepth, visitedFrags) {
                     if (!selectionSet) return;
                     if (currentDepth > maxDepth) {
                         context.reportError(
@@ -31,14 +33,38 @@ function depthLimitRule(maxDepth) {
                         return;
                     }
                     for (const selection of selectionSet.selections) {
-                        if (selection.selectionSet) {
-                            checkDepth(selection.selectionSet, currentDepth + 1);
+                        if (selection.kind === 'Field') {
+                            totalFields++;
+                            if (totalFields > maxFields) {
+                                context.reportError(
+                                    new GraphQLError(`Consulta rechazada: excede la complejidad máxima permitida (${maxFields} campos/alias).`)
+                                );
+                                return;
+                            }
+                            if (selection.selectionSet) {
+                                inspectSelectionSet(selection.selectionSet, currentDepth + 1, visitedFrags);
+                            }
+                        } else if (selection.kind === 'InlineFragment') {
+                            inspectSelectionSet(selection.selectionSet, currentDepth, visitedFrags);
+                        } else if (selection.kind === 'FragmentSpread') {
+                            const fragName = selection.name.value;
+                            if (visitedFrags.has(fragName)) {
+                                context.reportError(new GraphQLError(`Fragmento cíclico detectado: ${fragName}`));
+                                return;
+                            }
+                            const frag = fragments[fragName];
+                            if (frag) {
+                                const nextVisited = new Set(visitedFrags);
+                                nextVisited.add(fragName);
+                                inspectSelectionSet(frag.selectionSet, currentDepth, nextVisited);
+                            }
                         }
                     }
                 }
+
                 for (const def of node.definitions) {
-                    if (def.selectionSet) {
-                        checkDepth(def.selectionSet, 1);
+                    if (def.kind === 'OperationDefinition' && def.selectionSet) {
+                        inspectSelectionSet(def.selectionSet, 1, new Set());
                     }
                 }
             }
@@ -48,11 +74,23 @@ function depthLimitRule(maxDepth) {
 
 async function startServer() {
     const app = express();
+    // Cargar secretos desde vault
+    await loadSecrets('graphql');
+
+    const GATEWAY_BACKEND_SECRET = process.env.GATEWAY_BACKEND_SECRET;
+    const GRAPHQL_INTERNAL_SECRET = process.env.GRAPHQL_INTERNAL_SECRET;
+
+    if (!GATEWAY_BACKEND_SECRET || !GRAPHQL_INTERNAL_SECRET) {
+        throw new Error('Faltan GATEWAY_BACKEND_SECRET o GRAPHQL_INTERNAL_SECRET en .env');
+    }
+
+    const typeDefs = require('./schema');
+    const resolvers = require('./resolvers');
 
     const server = new ApolloServer({
         typeDefs,
         resolvers,
-        validationRules: [depthLimitRule(MAX_QUERY_DEPTH)],
+        validationRules: [querySecurityRule(MAX_QUERY_DEPTH, MAX_QUERY_FIELDS)],
         context: ({ req }) => {
             const incomingSecret = req.headers['x-gateway-secret'] || '';
             if (incomingSecret !== GATEWAY_BACKEND_SECRET) {

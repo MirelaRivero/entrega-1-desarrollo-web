@@ -2,11 +2,13 @@ from fastapi import FastAPI, HTTPException, Header
 from pymongo import MongoClient
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+from secrets_loader import load_secrets
 from typing import Optional
 import secrets
 import os
     
 load_dotenv()
+load_secrets("inventory")
 
 app = FastAPI(title="Inventory Service")
 
@@ -25,28 +27,18 @@ db = client[DB_INVENTORY]
 
 db.products.create_index("productId", unique=True)
 
-'''def verify_gateway_or_internal(x_gateway_secret: str, x_internal_secret: str):
-    ok_gw = bool(x_gateway_secret) and secrets.compare_digest(x_gateway_secret, GATEWAY_BACKEND_SECRET)
-    ok_int = bool(x_internal_secret) and secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET)
-    if not (ok_gw or ok_int):
-        raise HTTPException(status_code=403, detail="Acceso denegado: Credencial de comunicación inválida")'''
-
 def _eq(a, b):
     return bool(a) and secrets.compare_digest(a, b)
 
 def verify_gateway_or_internal(x_gateway_secret: str, x_internal_secret: str):
     if not (_eq(x_gateway_secret, GATEWAY_BACKEND_SECRET)
-            or _eq(x_internal_secret, ORDERS_INTERNAL_SECRET)
-            or _eq(x_internal_secret, GRAPHQL_INTERNAL_SECRET)):
+            or _eq(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8"))
+            or _eq(x_internal_secret.encode("utf-8"), GRAPHQL_INTERNAL_SECRET.encode("utf-8"))):
         raise HTTPException(status_code=403, detail="Acceso denegado: Credencial de comunicación inválida")
 
 def verify_internal_only(x_internal_secret: str):
-    if not _eq(x_internal_secret, ORDERS_INTERNAL_SECRET):
+    if not _eq(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Acceso denegado: Operación reservada a servicios internos")
-
-'''def verify_internal_only(x_internal_secret: str):
-    if not x_internal_secret or not secrets.compare_digest(x_internal_secret, INTERNAL_SERVICE_SECRET):
-        raise HTTPException(status_code=403, detail="Acceso denegado: Operación reservada a servicios internos")'''
 
 def verify_admin_role(x_authenticated_roles: str):
     roles = [r.strip().lower() for r in x_authenticated_roles.split(",") if r.strip()]
@@ -66,6 +58,12 @@ class ProductSchema(BaseModel):
 
 class StockAdjustSchema(BaseModel):
     cantidad: int = Field(gt=0)
+
+@app.middleware("http")
+async def log_inventory(request, call_next):
+    corr = request.headers.get("x-correlation-id", "-")
+    print(f"[INVENTORY] corr={corr} {request.method} {request.url.path}", flush=True)
+    return await call_next(request)
 
 @app.get("/products")
 def get_products(
@@ -99,7 +97,7 @@ def create_product(
     x_gateway_secret: str = Header(default=""),
     x_authenticated_roles: str = Header(default="")
 ):
-    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret, GATEWAY_BACKEND_SECRET):
+    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret.encode("utf-8"), GATEWAY_BACKEND_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Acceso denegado: Secreto de Gateway inválido")
     verify_admin_role(x_authenticated_roles)
 

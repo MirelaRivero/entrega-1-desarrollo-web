@@ -36,8 +36,16 @@ async function obtenerProductoPorIdAPI(productId) {
     }
     const json = await resp.json();
     const prod = json.product;
-    return {
-        ...prod,
-        id: prod.productId
+    
+    const normalizado = { 
+        ...prod, 
+        id: prod.productId 
     };
+    
+    if (!responseAPI.data.some(p => p.id === normalizado.id)) {
+        responseAPI.data.push(normalizado);
+    }
+
+    return normalizado;
+
 }

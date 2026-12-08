@@ -1,15 +1,18 @@
-from fastapi import FastAPI, HTTPException, Header
-from pymongo import MongoClient
-from passlib.context import CryptContext
-from pydantic import BaseModel, EmailStr, Field
-from dotenv import load_dotenv
+from secrets_loader import load_secrets
 from typing import Optional
 from enum import Enum
 from datetime import datetime, timedelta, timezone
 import secrets
 import os
+import re
+from fastapi import FastAPI, HTTPException, Header
+from pymongo import MongoClient
+from passlib.context import CryptContext
+from pydantic import BaseModel, EmailStr, Field, field_validator
+from dotenv import load_dotenv
 
 load_dotenv()
+load_secrets("auth")
 
 app = FastAPI(title="Auth & Clients Service")
 
@@ -29,7 +32,7 @@ db.clients.create_index("email", unique=True)
 
 # Configuracion de seguridad
 pwd_context = CryptContext(schemes=["bcrypt"],  deprecated="auto")
-TOKEN_LIFETIMEMINUTES = 30
+TOKEN_LIFETIMEMINUTES = int(os.getenv("TOKEN_LIFETIME_MINUTES", "30"))
 
 SESSIONS = {}
 FAILED_LOGINS = {}
@@ -48,6 +51,23 @@ def _register_failure(key):
     entry["count"] += 1
     if entry["count"] >= MAX_ATTEMPTS:
         entry["until"] = datetime.now(timezone.utc) + timedelta(seconds=LOCK_SECONDS)
+
+TEL_RE = re.compile(r"^\+?56\s?9\s?\d{8}$")
+
+def _validar_rut_chileno(rut: str) -> str:
+    limpio = rut.strip().replace(".", "").replace("-", "").upper()
+    if len(limpio) < 8 or len(limpio) > 9 or not limpio[:-1].isdigit():
+        raise ValueError("Formato de RUT inválido (ej. 12.345.678-5)")
+    cuerpo, dv = limpio[:-1], limpio[-1]
+    suma, mult = 0, 2
+    for digito in reversed(cuerpo):
+        suma += int(digito) * mult
+        mult = 2 if mult == 7 else mult + 1
+    resto = 11 - (suma % 11)
+    dv_esperado = "0" if resto == 11 else ("K" if resto == 10 else str(resto))
+    if dv != dv_esperado:
+        raise ValueError("Dígito verificador de RUT inválido")
+    return f"{int(cuerpo):,}".replace(",", ".") + f"-{dv}"
 class RoleEnum(str, Enum):
     USER = "user"
     ADMIN = "admin"
@@ -58,6 +78,23 @@ class RegisterRequest(BaseModel):
     nombre: Optional[str] = None
     rut: Optional[str] = None
     telefono: Optional[str] = None
+
+    @field_validator("rut")
+    @classmethod
+    def check_rut(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return ""
+        return _validar_rut_chileno(v)
+
+    @field_validator("telefono")
+    @classmethod
+    def check_telefono(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return ""
+        tel = v.strip()
+        if not TEL_RE.match(tel):
+            raise ValueError("Teléfono inválido (debe tener formato +56912345678)")
+        return tel
 
 class AdminCreateUserRequest(RegisterRequest):
     roles: list[RoleEnum] = [RoleEnum.USER]
@@ -70,13 +107,19 @@ class IntrospectionRequest(BaseModel):
     token: str
 
 def verify_gateway_secret(x_gateway_auth_secret: str):
-    if not x_gateway_auth_secret or not secrets.compare_digest(x_gateway_auth_secret, AUTH_INTROSPECTION_SECRET):
+    if not x_gateway_auth_secret or not secrets.compare_digest(x_gateway_auth_secret.encode("utf-8"), AUTH_INTROSPECTION_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Gateway no autorizado")
 
 def verify_admin_role(x_authenticated_roles: str):
     roles = [r.strip().lower() for r in x_authenticated_roles.split(",") if r.strip()]
     if "admin" not in roles:
         raise HTTPException(status_code=403, detail="Permisos insuficientes: se requiere rol admin")
+
+@app.middleware("http")
+async def log_auth(request, call_next):
+    corr = request.headers.get("x-correlation-id", "-")
+    print(f"[AUTH SERVICE] corr={corr} {request.method} {request.url.path}", flush=True)
+    return await call_next(request)
 
 @app.post("/login")
 def login(
@@ -89,7 +132,6 @@ def login(
     identificador = request.username.strip().lower()
     _check_lock(identificador)
     # Busqueda en MongoDB por email o username
-    identificador = request.username.strip().lower()
     user = db.clients.find_one({"$or": [{"email": identificador}, {"username": identificador}]})
     if user is None or not pwd_context.verify(request.password, user["password"]):
         print(f"[AUTH SERVICE] Fallo de autenticación para: {request.username}", flush=True)

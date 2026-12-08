@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Header, Query
 from pymongo import MongoClient
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
+from secrets_loader import load_secrets
 import hashlib
 import re
 from pymongo.errors import DuplicateKeyError
@@ -14,6 +15,7 @@ import uuid
 import os
 
 load_dotenv()
+load_secrets("orders")
 
 app = FastAPI(title="Orders Service")
 
@@ -21,18 +23,18 @@ MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
 DB_ORDERS = os.getenv("DB_ORDERS", "apicola_orders")
 GATEWAY_BACKEND_SECRET = os.getenv("GATEWAY_BACKEND_SECRET")
 GRAPHQL_INTERNAL_SECRET = os.getenv("GRAPHQL_INTERNAL_SECRET")
-INTERNAL_SERVICE_SECRET = os.getenv("INTERNAL_SERVICE_SECRET")
+ORDERS_INTERNAL_SECRET = os.getenv("ORDERS_INTERNAL_SECRET")
 INVENTORY_SERVICE_URL = os.getenv("INVENTORY_SERVICE_URL", "http://127.0.0.1:9002")
 PAYMENTS_SERVICE_URL = os.getenv("PAYMENTS_SERVICE_URL", "http://127.0.0.1:9005")
 SANDBOX_MODE = os.getenv("SANDBOX_MODE", "false").lower() == "true"
 
-if not GATEWAY_BACKEND_SECRET or not INTERNAL_SERVICE_SECRET:
+if not GATEWAY_BACKEND_SECRET or not ORDERS_INTERNAL_SECRET or not GRAPHQL_INTERNAL_SECRET:
     raise RuntimeError("Faltan secretos de entorno en orders.py")
 
 client = MongoClient(MONGO_URI)
 db = client[DB_ORDERS]
 
-MESH_HEADERS = {"X-Internal-Secret": INTERNAL_SERVICE_SECRET}
+MESH_HEADERS = {"X-Internal-Secret": ORDERS_INTERNAL_SECRET}
 IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9\-]{8,64}$")
 
 db.orders.create_index("orderId", unique=True)
@@ -73,7 +75,7 @@ async def _void_payment(http_client: httpx.AsyncClient, order_id: str):
         print(f"[ORDERS BACKEND] ALERTA: Payments no disponible al anular {order_id}.", flush=True)
 
 def verify_gateway_secret(x_gateway_secret: str):
-    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret, GATEWAY_BACKEND_SECRET):
+    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret.encode("utf-8"), GATEWAY_BACKEND_SECRET.encode("utf-8")):
         raise HTTPException(status_code=403, detail="Acceso denegado: Secreto de Gateway inválido")
 class ItemSchema(BaseModel):
     productId: int
@@ -106,15 +108,20 @@ class EstadoPedidoEnum(str, Enum):
     entregado = "Entregado"
     cancelado = "Cancelado"
 
-    TRANSICIONES = {
-        "Pendiente": {"Pagado"},
-        "Pagado": {"En Proceso"},
-        "En Proceso": {"Enviado"},
-        "Enviado": {"Entregado"},
-        "Entregado": set(),
-        "Cancelado": set(),
-    }
+TRANSICIONES = {
+    "Pendiente": {"Pagado"},
+    "Pagado": {"En Proceso"},
+    "En Proceso": {"Enviado"},
+    "Enviado": {"Entregado"},
+    "Entregado": set(),
+    "Cancelado": set(),
+}
 
+@app.middleware("http")
+async def log_orders(request, call_next):
+    corr = request.headers.get("x-correlation-id", "-")
+    print(f"[ORDERS] corr={corr} {request.method} {request.url.path}", flush=True)
+    return await call_next(request)
 
 # S06 Crear pedido desde Checkout con calculo del servidor
 @app.post("/orders")
@@ -134,7 +141,7 @@ async def create_order(
             raise HTTPException(status_code=400, detail="Idempotency-Key inválida (8-64 caracteres alfanuméricos o guiones)")
         existente = db.orders.find_one(
             {"ownerEmail": x_authenticated_user, "idempotencyKey": idempotency_key},
-            {"_id": 0}
+            {"_id": 0, "idempotencyKey": 0}
         )
         if existente:
             return {"status": 200, "message": "Pedido ya creado previamente (idempotente)", "order": existente}
