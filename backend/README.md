@@ -1,282 +1,205 @@
-# Informe de Arquitectura y Documentación Backend \- Apícola Dorada
+# Apícola Dorada — Plataforma E-Commerce & Arquitectura de Microservicios
 
-**Caso de Negocio:** Tienda de miel “Apícola Dorada” – miel y derivados  
-**Asignatura:** Desarrollo Web y Móvil  
-**Backend:** FastAPI \+ MongoDB \+ API Gateway \+ GraphQL Gateway  
-**Estudiante**: Mirela Rivero  
----
-
-## Módulo 1: Servicios Derivados del Frontend
-
-### 1.1 Matriz de Trazabilidad de Servicios
-
-| ID Servicio | Requisito | Pantalla y Acción | Propósito / Operación | Verbo y Ruta | Entrada (Payload / Params) | Salida (JSON / Status) | Reglas de Negocio / Errores | Clasificación de Datos | Acceso |
-| :---- | :---- | :---- | ----- | ----- | ----- | ----- | :---- | :---- | :---- |
-| **S01** | REQ-CAT-01 | P02 productos.html \-\> Cargar catálogo | Consultar productos del catálogo con opción de filtrado | GET /api/v1/inventory/products | destacado: bool (Query optional), categoria: str (Query optional). | 200 OK \[Lista de ProductDTO\] | 400 Bad Request ante parámetros inválidos. Devuelve únicamente campos de catálogo | Público | Anónimo |
-| **S02** | REQ-AUT-01 | P01 index.html / Modal Login \-\> Iniciar Sesión | Autenticar credenciales de cliente y retornar token JWT | POST /api/v1/auth/login | **Body:** { "username": str, "password": str } | 200 OK { "access\_token": str, "token\_type": "bearer" } | 401 Unauthorized si la contraseña hash no coincide o el correo no existe | Restringido / Credencial | Anónimo |
-| **S03** | REQ-AUT-02 | API Gateway \-\> Introspección | Validar vigencia de token y recuperar identidad del usuario | POST /api/v1/auth/introspect | **Header:** X-Gateway-Auth-Secret\<br\>**Body:** { "token": str } | 200 OK { "active": true, "user\_id": str, "roles": list } | 401 Unauthorized si el token expiró o la firma es inválida. 403 si la firma del Gateway es errónea | Sensible (Tokens de sesión) | Privado (Gateway) |
-| **S04** | REQ-ORD-01 | P03 checkout.html \-\> Procesar Compra | Registrar un nuevo pedido de compra con ítemes del carrito | POST /api/v1/orders/orders | **Header:** Authorization: Bearer \<token\>\<br\>**Body:** { "items": \[{ "product\_id": str, "cantidad": int }\] } | 201 Created { "order\_id": str, "total": float, "estado": "PENDIENTE" } | 400 Bad Request si no hay stock suficiente o el carrito está vacío. 401 si no hay sesión | Restringido (Historial / Ventas) | Autenticado (user) |
-| **S05** | REQ-ORD-02 | P04 perfil.html \-\> Historial Pedidos | Consultar las compras realizadas por el usuario autenticado | GET /api/v1/orders/my-orders | **Header:** Authorization: Bearer \<token\> | 200 OK \[Lista de OrderDTO\] | 401 Unauthorized. Garantiza que un usuario no pueda ver pedidos ajenos | Restringido (Datos de Cliente) | Autenticado (user) |
-| **S06** | REQ-INV-02 | Backend Admin \-\> Poblar Datos | Cargar datos semilla de productos en la base de datos | POST /api/v1/inventory/products/seed | **Header:** Authorization: Bearer \<token\> | 200 OK { "message": str, "inserted\_count": int } | 403 Forbidden si el rol del token no es admin | Interno | Autenticado (admin) |
-
-### 1.2 Ejemplos de Contratos JSON (Ficticios)
-
-#### Ejemplo S01: Respuesta GET /api/v1/inventory/products
-
-  {  
-    "id": "672f8a10b12e3f4a5b6c7d8e",  
-    "nombre": "Miel de Ulmo Orgánica 500g",  
-    "categoria": "Mieles",  
-    "precio": 8500.0,  
-    "stock": 42,  
-    "destacado": true,  
-    "imagen": "miel-ulmo.png"  
-  }
-
-#### Ejemplo S04: Petición POST /api/v1/orders/orders
-
-{  
-  "items": \[  
-    {  
-      "product\_id": "672f8a10b12e3f4a5b6c7d8e",  
-      "cantidad": 2  
-    }  
-  \]  
-}  
----
-
-## Módulo 2: Clases y Cardinalidades del Dominio
-
-### 2.1 Modelo UML de Clases y Servicios Públicos
-
-![][image1]
-
-### 2.2 Tabla de Relaciones y Reglas de Cardinalidad
-
-| Clase Origen | Clase Destino | Multiplicidad | Justificación y Regla de Negocio |
-| :---: | :---: | :---: | :---: |
-| **Order** | **OrderItem** | 1 a 1..\* | Un pedido confirmado debe contener como mínimo un ítem de compra. No se permite crear órdenes vacías en la base de datos |
-| **Client** | **Order** | 1 a 0..\* | Un cliente registrado puede haber realizado 0 pedidos (usuario nuevo) o múltiples pedidos a lo largo del tiempo. Cada pedido pertenece a un único cliente |
-| **Product** | **OrderItem** | 1 a 0..\* | Un producto del catálogo puede estar presente en múltiples detalles de compra o en ninguno si aún no ha sido comercializado |
+**Evaluación Unidad 3 — Integración Frontend-Backend y Validación Basada en Evidencias**  
+**Equipo:** XP10 – Sección 2 (Mirela Rivero)  
+**Versión evaluada:** `v1.0-eval3`
 
 ---
 
-## Módulo 3: Sistemas e Integraciones
+## 1. Descripción General y Arquitectura
 
-### 3.1 Matriz de Sistemas Mínimos Obligatorios
+**Apícola Dorada** es una aplicación web de comercio electrónico orientada a la comercialización de mieles y productos apícolas. El sistema implementa una arquitectura distribuida compuesta por un frontend estático responsivo desacoplado de un backend basado en microservicios, protegido mediante un API Gateway perimetral, gestión centralizada de secretos con HashiCorp Vault y agregación de datos vía GraphQL.
 
-| Sistema / Microservicio | Responsabilidad Principal | Datos que Administra | Servicios Asociados | Dependencias e Integración | Credencial / Identidad | Respuesta ante Fallos |
-| :---- | :---: | :---: | :---: | :---: | :---: | :---- |
-| **inventory** | Control de stock, catálogo de productos y precios | Colección products (MongoDB) | S01, S06 | Ninguna (Microservicio Independiente). | X-Gateway-Secret | Si MongoDB cae, responde 503 Service Unavailable. |
-| **orders** | Procesamiento del ciclo de vida del pedido y totales | Colección orders (MongoDB) | S04, S05 | Consulta síncrona a inventory para validar disponibilidad. | X-Gateway-Secret \+ X-Authenticated-User | Si inventory no responde, la orden rechaza el checkout con 502 Bad Gateway. |
-| **clients / authclients** | Autenticación, generación de hash de contraseñas e introspección | Colección clients (MongoDB) | S02, S03 | Ninguna (Autoridad de Identidad). | X-Gateway-Auth-Secret | Si authclients cae, el Gateway deniega el acceso a rutas protegidas (502). |
-| **payments** | Integración simulada con pasarela de pago externalizada | Estado de pago y transacciones | Integrado en orders | Recibe confirmación de pago. | Token de Transacción | En caso de timeout, la orden permanece en estado PENDIENTE\_PAGO. |
+### Componentes del Sistema
 
-### 3.2 Diagrama de Contenedores de Arquitectura 
+| Componente | Tecnología | Puerto | Rol y Clasificación |
+| :--- | :--- | :---: | :--- |
+| **Frontend Web** | HTML5, JavaScript (ES6+), Bootstrap 5.3.8 | `8080` | **Real.** Interfaz responsiva (catálogo, carrito, checkout, modales de sesión y seguimiento). |
+| **API Gateway** | Python 3.13, FastAPI, Uvicorn | `9000` | **Real.** Frontera perimetral: CORS, Rate Limiting, listas blancas de rutas, introspección de tokens, RBAC y `X-Correlation-ID`. |
+| **Auth & Clients** | Python, FastAPI, `passlib[bcrypt]`, MongoDB | `9001` | **Real.** Registro con validación Pydantic (RUT/teléfono), login, revocación de sesión e introspección interna. |
+| **Inventory Service** | Python, FastAPI, MongoDB | `9002` | **Real.** Gestión de catálogo, consulta pública y reserva/reposición transaccional de stock. |
+| **Orders Service** | Python, FastAPI, MongoDB | `9003` | **Real.** Orquestación de compra (Saga), recálculo oficial de precios en servidor, idempotencia y cancelación con rollback. |
+| **GraphQL Gateway** | Node.js, Express, Apollo Server 3 | `9004` | **Real.** Agregación de consultas (`resumenPedido`), preservación de permisos, degradación elegante y límites de profundidad/complejidad. |
+| **Payments Service** | Python, FastAPI, MongoDB | `9005` | **Doble de prueba (Sandbox).** Simulación de pasarela de pago con idempotencia, aprobación, rechazo controlado y anulación (`void`). |
+| **HashiCorp Vault** | `hashicorp/vault:1.17` (Docker, modo dev) | `8200` | **Real (entorno dev).** Entrega dinámica de secretos segmentados por microservicio mediante autenticación **AppRole** y auditoría. |
+| **MongoDB** | MongoDB Community Local | `27017` | **Real (local).** Persistencia aislada por dominio (`apicola_auth`, `apicola_inventory`, `apicola_orders`, `apicola_payments`). |
 
-![][image2]
-
-## Módulo 4: Stakeholders y Permisos HTTP
-
-### 4.1 Registro de Stakeholders
-
-| Stakeholder / Rol | Interés en el Sistema | Identidad Asociada | Alcance Operativo |
-| :---: | :---: | :---: | :---: |
-| **Visitante (Anónimo)** | Consultar el catálogo de productos y precios de la tienda. | Sin identidad (Guest) | Solo lectura de recursos públicos. |
-| **Cliente Autenticado** | Crear órdenes de compra, gestionar su carrito y ver sus pedidos. | Token JWT valido (Rol user) | Operaciones sobre sus propios recursos. |
-| **Administrador** | Gestionar catálogo, agregar productos y revisar métricas. | Token JWT valido (Rol admin) | Acceso total a rutas administrativas. |
-| **API Gateway** | Validar tokens perimetralmente y reenviar contexto. | Identidad técnica perimetral | Redirección de trámites confiables. |
-
-### 4.2 Matriz de Permisos por Verbo HTTP y Ruta
-
-| Rol / Identidad | ID Servicio | Ruta Solicitada | Verbo HTTP | Decisión | Alcance / Condición de Seguridad | Lugar de Verificación |
-| :---- | ----- | ----- | ----- | ----- | ----- | :---- |
-| **Visitante** | S01 | /api/v1/inventory/products | GET | **PERMITIDO** | Solo consulta pública de productos. | API Gateway (Excepción implícita) |
-| **Visitante** | S04 | /api/v1/orders/orders | POST | **DENEGADO** | Requiere autenticación de usuario (401). | API Gateway (authenticate\_client) |
-| **Cliente (user)** | S04 | /api/v1/orders/orders | POST | **PERMITIDO** | Permitido. Registra orden a nombre del user\_id. | Orders Service \+ Gateway |
-| **Cliente (user)** | S05 | /api/v1/orders/my-orders | GET | **PERMITIDO** | El backend filtra los pedidos donde user\_id \== token.user\_id. | Orders Service |
-| **Cliente (user)** | S06 | /api/v1/inventory/products/seed | POST | **DENEGADO** | Retorna 403 Forbidden. Requiere rol admin. | Inventory Service |
-| **Administrador (admin)** | S06 | /api/v1/inventory/products/seed | POST | **PERMITIDO** | Ejecución permitida para repoblar catálogo. | Inventory Service |
+### Decisiones de Arquitectura y Alcance (Componentes Condicionales)
+* **gRPC y Analítica (ADR-001):** Se mantiene la decisión de no incorporar servicios de analítica ni canales de streaming gRPC. El dominio transaccional se resuelve íntegramente mediante contratos REST/JSON síncronos y consultas agregadas GraphQL sobre HTTP.
+* **Pasarela de Pagos:** `Payments Service` opera como un microservicio real con persistencia en MongoDB, pero actúa como **doble de prueba (Sandbox)** mediante el parámetro `simularRechazoPago` para validar flujos de error y compensación sin conexión a un adquirente bancario externo.
 
 ---
 
-## Módulo 5: Clases del API Gateway y Políticas de Seguridad
+## 2. Estructura del Repositorio
 
-### 5.1 Diagrama UML de Clases del API Gateway
-
-![][image3]
-
-### 5.2 Recorrido de Solicitudes y Fronteras de Confianza
-
-1. **Frontera Externa (Pública):** El navegador o cliente envía peticiones HTTP a http\://localhost:9000/api/v1/....  
-2. **Validación Perimetral:** El Gateway extrae la cabecera Authorization: Bearer \<token\>.  
-3. **Introspección Privada:** El Gateway llama a http\://127.0.0.1:9001/introspect enviando X-Gateway-Auth-Secret. Si el token expiró, la solicitud es rechazada inmediatamente con 401 Unauthorized sin tocar los microservicios internos.  
-4. **Propagación Confiable:** Si el token es válido, el Gateway adjunta las cabeceras internas sanitizadas X-Gateway-Secret, X-Authenticated-User y X-Authenticated-Roles antes de invocar los servicios backend.
-
----
-
-## Módulo 6: Rutas y Secretos de Integración
-
-### 6.1 Matriz de Rutas Proxy
-
-| ID Gateway | Ruta / Verbo Externa | Acceso Requerido | Sistema y Ruta Destino Interna | Controles Aplicados | Credencial de Tramo Interno |
-| :---- | :---: | :---: | :---: | :---: | :---- |
-| **GW-01** | GET /api/v1/inventory/products | Anónimo | inventory:9002/products | Excepción pública en Gateway. | X-Gateway-Secret |
-| **GW-02** | POST /api/v1/auth/login | Anónimo | authclients:9001/login | Redirección de credenciales. | X-Gateway-Secret |
-| **GW-03** | POST /api/v1/orders/orders | Bearer Token | orders:9003/orders | Introspección previa en authclients. | X-Gateway-Secret \+ X-Authenticated-User |
-| **GW-04** | GET /api/v1/orders/my-orders | Bearer Token | orders:9003/my-orders | Introspección y filtrado por usuario. | X-Gateway-Secret \+ X-Authenticated-User |
-
-### 6.2 Inventario Simbólico de Secretos
-
-| Referencia de Secreto | Tipo de Credencial | Emisor | Consumidor | Finalidad | Almacenamiento Seguro | Rotación / Revocación |
-| :---- | :---: | :---: | :---: | :---: | :---: | :---- |
-| AUTH\_INTROSPECTION\_SECRET | Secret Shared Key | Gestor de Secretos / Env | API Gateway (:9000) | Validar autenticidad de introspección con authclients. | .env local / HashiCorp Vault | Mensual / Modificación manual en .env |
-| BACKEND\_SHARED\_SECRET | Secret Header Key | API Gateway (:9000) | Microservicios (:9002, :9003) | Garantizar que las llamadas provienen exclusivamente del Gateway. | .env local / HashiCorp Vault | Trimestral |
-
----
-
-## Módulo 7: Datos Sensibles y Secretos del Cliente
-
-### 7.1 Matriz de Clasificación y Protección de Datos
-
-| Dato / Elemento | Finalidad del Dato | Clasificación | Sistema Custodio | Roles Autorizados | Representación en Frontend | Medida de Protección | Retención |
-| :---- | :---- | :---: | :---: | :---: | :---: | :---- | :---- |
-| **Contraseña** | Autenticación de usuario | Credencial Sensible | authclients | Ninguno (Solo comparación) | Oculta (\<input type="password"\>) | Hash adaptativo Bcrypt con sal automática. | Indefinida (Hasta actualización) |
-| **Correo Electrónico** | Identificación de cuenta | Dato Personal | authclients | user (propio), admin | Texto plano en perfil | Validado mediante expresiones regulares. | Hasta eliminación de cuenta |
-| **Historial de Compras** | Registro transaccional | Dato Restringido | orders | user (propio), admin | Tabla en dashboard de cliente | Filtrado estricto por X-Authenticated-User. | 5 años (Requisito legal) |
-
-### 7.2 Decisión Sobre Secretos del Cliente
-
-> **Decisión:** El sistema **NO** almacena ni custodia secretos o credenciales de pasarelas de pago del cliente en el código o base de datos. El proceso de pago se gestiona mediante tokens de transacción temporales.
+```text
+entrega-1-desarrollo-web/
+├── apicola-dorada.dsl               # Modelo arquitectónico (Structurizr DSL)
+├── README.md                        # Guía de despliegue, configuración y reproducibilidad
+├── frontend/                        # Aplicación cliente (HTML / CSS / JS)
+│   ├── index.html                   # Portada y productos destacados
+│   ├── productos.html               # Catálogo filtrable por categoría
+│   ├── detalle-producto.html        # Ficha de producto y control de stock
+│   ├── checkout.html                # Flujo de compra, idempotencia y simulación sandbox
+│   ├── contacto.html / empresa.html / tiendas.html
+│   ├── estilos/estilos.css
+│   └── js/
+│       ├── app-integracion.js       # Auth, RBAC admin y consultas GraphQL (con escape XSS)
+│       ├── carrito.js               # Gestión de carrito local y validación de stock máximo
+│       ├── productos.js             # Consumo de catálogo desde API Gateway
+│       └── validaciones.js          # Validación preventiva de RUT y teléfono en cliente
+└── backend/
+    ├── .env.example                 # Plantilla de configuración sin secretos
+    ├── docker-compose.vault.yml     # Despliegue de HashiCorp Vault + contenedor vault-init
+    ├── secrets_loader.py            # Cliente AppRole para inyección de secretos en memoria
+    ├── seed.py                      # Script de inicialización y restauración de estado
+    ├── apigateway/
+    │   ├── gateway.py               # API Gateway (:9000)
+    │   └── requirements.txt
+    ├── graphql-gateway/
+    │   ├── index.js                 # Apollo Server (:9004)
+    │   ├── vaultSecrets.js          # Carga de credenciales AppRole en Node.js
+    │   └── package.json
+    ├── services/
+    │   ├── authclients/             # Auth Service (:9001)
+    │   ├── inventory/               # Inventory Service (:9002)
+    │   ├── orders/                  # Orders Service (:9003)
+    │   └── payments/                # Payments Service (:9005)
+    └── vault/
+        ├── root.env.example         # Plantilla de token raíz de desarrollo
+        ├── init/                    # Scripts de aprovisionamiento de políticas y AppRoles
+        └── policies/                # Políticas HCL de mínimo privilegio por servicio
+```
 
 ---
 
-## Módulo 8: Separación Privada y Agregaciones GraphQL
+## 3. Requisitos Previos e Instalación
 
-### 8.1 Schema GraphQL (backend/graphql-gateway/schema.js)
+### Software Requerido
+* **Python:** `3.11+` (probado en Python `3.13`)
+* **Node.js:** `18+` (con `npm`)
+* **MongoDB Community Server:** ejecutándose localmente en `mongodb://localhost:27017`
+* **Docker Desktop / Docker Compose:** operativo para levantar HashiCorp Vault
 
-type Product {
+### Instalación de Dependencias
 
-  id: ID\!
+1. **Dependencias de los servicios Python** (desde la carpeta `backend/`):
+   ```bash
+   pip install -r apigateway/requirements.txt
+   pip install -r services/authclients/requirements.txt
+   pip install -r services/inventory/requirements.txt
+   pip install -r services/orders/requirements.txt
+   pip install -r services/payments/requirements.txt
+   pip install python-dotenv email-validator
+   ```
 
-  nombre: String\!
-
-  precio: Float\!
-
-  categoria: String\!
-
-}
-
-type OrderItem {
-
-  product\_id: String\!
-
-  cantidad: Int\!
-
-  precio\_unitario: Float\!
-
-  producto: Product
-
-}
-
-type OrderSummary {
-
-  id: ID\!
-
-  total: Float\!
-
-  estado: String\!
-
-  fecha: String\!
-
-  items: \[OrderItem\!\]\!
-
-}
-
-type Query {
-
-  orderSummary(order\_id: ID\!): OrderSummary
-
-}
-
-### 8.2 Resolvers de Agregación (backend/graphql-gateway/resolvers.js)
-
-const resolvers \= {  
-  Query: {  
-    orderSummary: async (\_, { order\_id }, context) \=\> {  
-      // 1\. Obtener orden desde microservicio de orders (:9003)  
-      const orderRes \= await fetch(\`http\://127.0.0.1:9003/orders/\${order\_id}\`);  
-      const order \= await orderRes.json();
-
-      // 2\. Enriquecer cada item consultando el inventario (:9002)  
-      const itemsEnriquecidos \= await Promise.all(  
-        order.items.map(async (item) \=\> {  
-          const prodRes \= await fetch(\`http\://127.0.0.1:9002/products/\${item.product\_id}\`);  
-          const producto \= await prodRes.json();  
-          return { ...item, producto };  
-        })  
-      );
-
-      return { ...order, items: itemsEnriquecidos };  
-    }  
-  }  
-};  
----
-
-## Módulo 9: ADR (Architecture Decision Record) \- Analítica y gRPC
-
-### ADR-001: Evaluación de gRPC y Servicios de Analítica en Tiempo Real
-
-* **Estado:** Aceptado / Rechazado para esta fase.  
-* **Contexto:** La pauta solicita evaluar la necesidad de incorporar gRPC y herramientas de Big Data para la tienda Apícola Dorada.  
-* **Decisión:** Se determina que **NO APLICA** la implementación de gRPC ni motores de analítica distribuida (Big Data) en la fase actual del proyecto.  
-* **Justificación Técnica:**  
-  1. **Volumen de Carga Estimado:** La concurrencia proyectada para el comercio es inferior a 1,000 peticiones por minuto. HTTP/REST con FastAPI y ASGI (Uvicorn) ofrece tiempos de respuesta inferiores a 25ms ($p95$).  
-  2. **Complejidad Innecesaria:** Implementar contratos Proto3 y canales gRPC agregaría complejidad de mantenimiento sin aportar beneficios medibles sobre JSON/HTTP en la red local.
+2. **Dependencias del GraphQL Gateway** (desde `backend/graphql-gateway/`):
+   ```bash
+   npm install
+   ```
 
 ---
 
-## Módulo 10: Backend Completo e Integración Verificable
+## 4. Configuración Sin Secretos y Arranque del Entorno
 
-### 10.1 Guía de Inicio y Despliegue Local
+El repositorio **no contiene credenciales reales ni secretos embebidos**. Todas las claves internas (`AUTH_INTROSPECTION_SECRET`, `GATEWAY_BACKEND_SECRET`, `ORDERS_INTERNAL_SECRET`, `GRAPHQL_INTERNAL_SECRET`) se generan dinámicamente en **HashiCorp Vault** y son leídas en memoria al iniciar cada servicio.
 
-#### Paso 1: Clonar e instalar dependencias
+### Paso 1: Preparar archivos de entorno locales
+Desde la carpeta `backend/`:
+```bash
+cp .env.example .env
+cp vault/root.env.example vault/root.env
+```
+Edita `backend/vault/root.env` y asigna un token ficticio de desarrollo local (por ejemplo, `VAULT_DEV_ROOT_TOKEN_ID=root-dev-apicola`).
 
-git clone https\://github.com/tu-usuario/entrega-1-desarrollo-web.git  
-cd entrega-1-desarrollo-web
+### Paso 2: Levantar HashiCorp Vault y generar credenciales AppRole
+Desde `backend/`:
+```bash
+docker compose -f docker-compose.vault.yml up -d
+docker compose -f docker-compose.vault.yml logs vault-init
+```
+*Verificación:* El log de `vault-init` debe confirmar la creación de las políticas HCL, secretos KV v2 y archivos de credenciales AppRole en `backend/vault/creds/*.json` (excluidos de Git), sin imprimir valores secretos en consola.  
+*(Nota: Las credenciales AppRole tienen un TTL de 24 horas; si expiran o si se reinicia el contenedor de Vault, se debe volver a ejecutar `vault-init` y reiniciar los servicios).*
 
-#### Paso 2: Levantar Microservicios en Terminales Separadas
+### Paso 3: Cargar datos ficticios iniciales (`seed.py`)
+Desde `backend/`:
+```bash
+python seed.py
+```
+Este script limpia las bases de datos de prueba e inserta el catálogo inicial de **8 productos** (IDs `1` al `8`, donde el ID `8` posee `stock: 1` para pruebas de límite) y las **3 cuentas de prueba** por rol.
 
-**Terminal 1 \- Auth Service (Puerto 9001):**
+### Paso 4: Iniciar los microservicios en orden
+Abrir una terminal independiente por cada servicio (todos los comandos relativos a `backend/`):
 
-cd backend/services/authclients  
-pip install \-r requirements.txt  
-python authclients.py  
-**Terminal 2 \- Inventory Service (Puerto 9002):**
+1. **Auth & Clients (`:9001`):**
+   ```bash
+   python services/authclients/authclients.py
+   ```
+2. **Inventory Service (`:9002`):**
+   ```bash
+   python services/inventory/inventory.py
+   ```
+3. **Orders Service (`:9003`):**
+   ```bash
+   python services/orders/orders.py
+   ```
+4. **Payments Service (`:9005`):**
+   ```bash
+   python services/payments/payments.py
+   ```
+5. **GraphQL Gateway (`:9004`):**
+   ```bash
+   cd graphql-gateway && node index.js
+   ```
+6. **API Gateway (`:9000`):**
+   ```bash
+   python apigateway/gateway.py
+   ```
 
-cd backend/services/inventory  
-pip install \-r requirements.txt  
-python inventory.py  
-**Terminal 3 \- Orders Service (Puerto 9003):**
+*Verificación:* Cada servicio imprimirá al arrancar `[SECRETS] '<servicio>': N secretos cargados -> ...` listando únicamente los nombres de las variables inyectadas.
 
-cd backend/services/orders  
-pip install \-r requirements.txt  
-python orders.py  
-**Terminal 4 \- API Gateway (Puerto 9000):**
+### Paso 5: Levantar el Frontend (`:8080`)
+Desde la carpeta `frontend/`:
+```bash
+python -m http.server 8080
+```
+Acceder en el navegador a **`http://localhost:8080/index.html`** (y documentación OpenAPI del gateway en **`http://localhost:9000/docs`**).
 
-cd backend/apigateway  
-pip install \-r requirements.txt  
-python gateway.py  
 ---
 
-### 10.2 Evidencias de Pruebas Ejecutadas (Matriz de Verificación)
+## 5. Cuentas de Prueba y Restauración del Estado Inicial
 
-| Requisito | Escenario de Prueba | Entrada de Prueba | Resultado Esperado | Resultado Obtenido | Estado |
-| :---- | :---: | :---: | :---: | :---: | :---- |
-| **REQ-CAT-01** | Lectura pública del catálogo | GET http\://localhost:9000/api/v1/inventory/products | 200 OK con JSON de productos. | 200 OK JSON con catálogo completo. | **APROBADO** |
-| **REQ-AUT-01** | Login con credenciales válidas | POST /api/v1/auth/login con datos correctos. | Retorna Token Bearer. | 200 OK { "access\_token": "..." } | **APROBADO** |
-| **REQ-AUT-02** | Acceso a orden sin Bearer token | POST /api/v1/orders/orders sin cabecera Auth. | 401 Unauthorized | 401 {"detail": "Bearer token requerido"} | **APROBADO** |
-| **REQ-ORD-01** | Creación de orden con Token activo | POST /api/v1/orders/orders con Bearer Token. | 201 Created con ID de orden. | 201 Created Orden registrada en MongoDB. | **APROBADO** |
+### Cuentas Preconfiguradas (`seed.py`)
 
+| Rol | Correo Electrónico | Contraseña | Propósito en Validación |
+| :--- | :--- | :--- | :--- |
+| **Visitante** | *(Sin sesión)* | — | Consulta pública de catálogo y verificación de rechazos `401`. |
+| **Cliente** | `cliente1@test.cl` | `Test1234!` | Flujo de checkout, idempotencia, cancelación y consulta GraphQL propia. |
+| **Cliente** | `cliente2@test.cl` | `Test1234!` | Pruebas de aislamiento de recursos / IDOR (`403` al consultar pedido ajeno). |
+| **Administrador** | `admin@test.cl` | `Test1234!` | Alta de productos en inventario y cambio de estado de pedidos (`RBAC`). |
 
+### Procedimiento de Restauración entre Ejecuciones (`RUN01` / `RUN02`)
+Para repetir las pruebas desde un estado limpio y reproducible:
+1. Ejecutar `python backend/seed.py` para restaurar los 8 productos (con stock original) y eliminar pedidos y transacciones previas.
+2. Reiniciar los procesos de **Auth (`:9001`)** y **API Gateway (`:9000`)** para limpiar sesiones activas en memoria y contadores de *Rate Limiting*.
+3. Limpiar `localStorage` en el navegador (`apicola_token`, `apicola_user`, `carritoMiel`) o abrir una ventana limpia.
 
+---
+
+## 6. Controles de Seguridad y Resiliencia Implementados
+
+* **Aislamiento de Red y Secretos por Tramo:** Ningún microservicio privado acepta peticiones sin la cabecera interna correspondiente (`X-Gateway-Secret`, `X-Gateway-Auth-Secret` o `X-Internal-Secret`), comparadas en tiempo constante (`secrets.compare_digest`).
+* **Validación Estricta en Servidor:** Esquemas Pydantic en `Auth` (módulo 11 para RUT chileno y formato `+569XXXXXXXX`) y recálculo de precios desde `Inventory` en `Orders` (ignorando precios enviados por el cliente).
+* **Consistencia Transaccional (Saga + Compensación):** Si el pago en `Payments` es rechazado (`HTTP 402`) o falla una dependencia (`HTTP 502`), `Orders` ejecuta automáticamente el reabastecimiento (`PATCH /restock`) en `Inventory`.
+* **Idempotencia y Protección contra Abuso:** Cabecera `Idempotency-Key` en creación de pedidos y pagos; *Rate Limiting* por IP en el API Gateway (`HTTP 429`); límite de profundidad (`MAX_QUERY_DEPTH = 4`) y complejidad (`MAX_QUERY_FIELDS = 40`) en GraphQL.
+* **Trazabilidad End-to-End:** Propagación y generación de `X-Correlation-ID` desde el API Gateway hacia todos los microservicios y logs de consola.
+
+---
+
+## 7. Limitaciones Conocidas del Entorno Evaluado
+
+* **Entorno Local y Datos Sintéticos:** Validación ejecutada en entorno local (`127.0.0.1`) sin medición de rendimiento bajo carga masiva.
+* **Vault en Modo Desarrollo:** Almacenamiento en memoria sin TLS y tokens AppRole con vigencia de 24 horas.
+* **Pasarela de Pago Simulada:** `Payments Service` valida el contrato de integración y compensación, pero no conecta con una pasarela bancaria productiva.
+* **Emulación Responsiva:** Las pruebas móviles (`390×844`) fueron realizadas mediante emulación en Chrome DevTools y no sobre dispositivos físicos.
+* **Flujos Solo API:** Operaciones administrativas de cambio de estado (`PATCH /orders/{id}/status`), cancelación (`POST /orders/{id}/cancel`), historial general (`GET /orders`), consulta de transacciones y alta de usuarios admin se validan directamente contra el API Gateway al no contar con vista dedicada en el frontend.

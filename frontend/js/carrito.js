@@ -13,6 +13,17 @@ function formatearPrecio(valor) {
     return '$'+ numero.toLocaleString('es-CL');
 }
 
+// Obtiene el stock real desde la API cargada en memoria o desde el ítem guardado
+function obtenerStockDisponible(idProducto, fallbackStock = 99) {
+    if (typeof responseAPI !== 'undefined' && Array.isArray(responseAPI.data)) {
+        const prodAPI = responseAPI.data.find(p => Number(p.id) === Number(idProducto));
+        if (prodAPI && typeof prodAPI.stock === 'number') {
+            return prodAPI.stock;
+        }
+    }
+    return typeof fallbackStock === 'number' ? fallbackStock : 99;
+}
+
 // Obtener productos guardados
 function obtenerCarrito() {
     const carritoGuardado = localStorage.getItem('carritoMiel');
@@ -42,7 +53,12 @@ function agregarAlCarrito(idProducto, cantidad = 1) {
     const productoInfo = responseAPI.data.find(p => p.id === idProducto);
     if (!productoInfo) return;
 
-    const stockDisponible = typeof productoInfo.stock === 'number' ? productoInfo.stock : 99;
+    const stockDisponible = obtenerStockDisponible(idProducto, productoInfo.stock);
+    if (stockDisponible <= 0) {
+        alert(`Lo sentimos, ${productoInfo.nombre} está agotado.`);
+        return;
+    }
+
     const indexExistente = carrito.findIndex(item => item.id === idProducto);
     const cantidadActual = indexExistente !== -1 ? carrito[indexExistente].cantidad : 0;
 
@@ -53,12 +69,14 @@ function agregarAlCarrito(idProducto, cantidad = 1) {
 
     if (indexExistente !== -1) {
         carrito[indexExistente].cantidad += cantNumerica;
+        carrito[indexExistente].stock = stockDisponible;
     } else {
         carrito.push({
             id: productoInfo.id,
             nombre: productoInfo.nombre,
             precio: productoInfo.precio,
             imagen: productoInfo.imagen,
+            stock: stockDisponible,
             cantidad: cantNumerica
         });
     }
@@ -71,9 +89,15 @@ function cambiarCantidad(idProducto, delta) {
     const item = carrito.find(p => p.id === idProducto);
 
     if (item) {
+        const stockDisponible = obtenerStockDisponible(idProducto, item.stock);
+        item.stock = stockDisponible;
         const nuevaCant = item.cantidad + delta;
+
         if (nuevaCant <= 0) {
             carrito = carrito.filter(p => p.id !== idProducto);
+        } else if (delta > 0 && nuevaCant > stockDisponible) {
+            alert(`Stock máximo alcanzado (${stockDisponible} unidad(es) disponible(s) de ${item.nombre}).`);
+            return;
         } else {
             item.cantidad = nuevaCant;
         }
@@ -131,6 +155,8 @@ function actualizarVistaCarrito() {
     carrito.forEach(item => {
         const subTotal = item.precio * item.cantidad;
         totalAcumulado += subTotal;
+        const stockMax = obtenerStockDisponible(item.id, item.stock);
+        const alcanzoLimite = item.cantidad >= stockMax;
 
         htmlItems += `
             <div class="card mb-3 border-0 shadow-sm">
@@ -145,7 +171,7 @@ function actualizarVistaCarrito() {
                     <div class="d-flex align-items-center gap-1">
                         <button class="btn btn-sm btn-outline-secondary px-2 py-0" onclick="cambiarCantidad(${item.id}, -1)">-</button>
                         <span class="fw-semibold px-1">${item.cantidad}</span>
-                        <button class="btn btn-sm btn-outline-secondary px-2 py-0" onclick="cambiarCantidad(${item.id}, 1)">+</button>
+                        <button class="btn btn-sm btn-outline-secondary px-2 py-0" onclick="cambiarCantidad(${item.id}, 1)" ${alcanzoLimite ? 'disabled title="Stock máximo alcanzado"' : ''}>+</button>
                         <button class="btn btn-sm text-danger ms-1" onclick="eliminarDelCarrito(${item.id})" title="Eliminar">🗑️</button>
                     </div>
                 </div>

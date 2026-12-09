@@ -12,22 +12,33 @@ def reset():
         mongo.drop_database(db)
     # Cuentas ficticias
     mongo.apicola_auth.clients.create_index("email", unique=True)
-    for email, nombre, roles in [
-        ("admin@test.cl", "Admin Prueba", ["admin"]),
-        ("cliente1@test.cl", "Cliente Uno", ["user"]),
-        ("cliente2@test.cl", "Cliente Dos", ["user"]),
+    for email, nombre, rut, telefono, roles in [
+        ("admin@test.cl", "Admin Prueba", "12.345.678-5", "+56912345678", ["admin"]),
+        ("cliente1@test.cl", "Cliente Uno", "11.111.111-1", "+56987654321", ["user"]),
+        ("cliente2@test.cl", "Cliente Dos", "22.222.222-2", "+56911111111", ["user"]),
     ]:
         mongo.apicola_auth.clients.insert_one({
-            "email": email, "password": pwd.hash("Test1234!"), "nombre": nombre,
-            "rut": "", "telefono": "", "roles": roles, "createdAt": ahora})
+            "email": email,
+            "password": pwd.hash("Test1234!"),
+            "nombre": nombre,
+            "rut": rut, 
+            "telefono": telefono, 
+            "roles": roles, 
+            "createdAt": ahora})
+        
+    # Catálogo original de Apícola Dorada
     mongo.apicola_inventory.products.create_index("productId", unique=True)
-    mongo.apicola_inventory.products.insert_many([
-        {"productId": i, "nombre": f"Miel de prueba {i}", "categoria": "mieles",
-         "precio": 5000 + i * 500, "stock": 10, "destacado": i <= 3,
-         "descripcion": "Producto ficticio", "imagen": "img/mieles/miel1.png"}
-        for i in range(1, 9)])
-    # Un producto con stock 1 para la prueba de límite
-    mongo.apicola_inventory.products.update_one({"productId": 8}, {"$set": {"stock": 1}})
+    productos_iniciales = [
+        {"productId": 1, "nombre": "Miel de Ulmo", "categoria": "mieles", "precio": 6500, "descripcion": "Aroma floral pronunciado y textura cremosa única.", "imagen": "img/mieles/miel1.png", "destacado": True, "stock": 30},
+        {"productId": 2, "nombre": "Miel de Multifloral", "categoria": "mieles", "precio": 5900, "descripcion": "Proveniente del bosque nativo, suave y balanceada.", "imagen": "img/mieles/miel2.png", "destacado": True, "stock": 45},
+        {"productId": 3, "nombre": "Miel de Quillay", "categoria": "mieles", "precio": 6200, "descripcion": "Sabor ambarino intenso, ideal para endulzar infusiones.", "imagen": "img/mieles/miel3.png", "destacado": True, "stock": 25},
+        {"productId": 4, "nombre": "Miel de Propóleo", "categoria": "mieles", "precio": 7000, "descripcion": "Concentrado natural con propiedades antibacterianas.", "imagen": "img/mieles/miel4.png", "destacado": True, "stock": 15},
+        {"productId": 5, "nombre": "Pack Degustación 3 Mieles", "categoria": "packs", "precio": 15990, "descripcion": "Incluye frascos de Multifloral, Quillay y Propóleo.", "imagen": "img/packs/pack1.png", "destacado": False, "stock": 10},
+        {"productId": 6, "nombre": "Propóleo en Gotas 30 ml", "categoria": "derivados", "precio": 4500, "descripcion": "Tintura de propóleo natural para reforzar defensas.", "imagen": "img/derivados/propo1.png", "destacado": False, "stock": 60},
+        {"productId": 7, "nombre": "Polen Granulado 250g", "categoria": "derivados", "precio": 5200, "descripcion": "Mezcla de mieles con propiedades antioxidantes y antibacterianas.", "imagen": "img/derivados/polen1.png", "destacado": False, "stock": 40},
+        {"productId": 8, "nombre": "Miel Edición Limitada Reserva", "categoria": "mieles", "precio": 8500, "descripcion": "Cosecha limitada de alta montaña (stock único para prueba).", "imagen": "img/mieles/miel1.png", "destacado": False, "stock": 1}
+    ]
+    mongo.apicola_inventory.products.insert_many(productos_iniciales)
 
 if __name__ == "__main__":
     reset()

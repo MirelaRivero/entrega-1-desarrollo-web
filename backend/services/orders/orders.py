@@ -1,8 +1,6 @@
 from fastapi import FastAPI, HTTPException, Header, Query
 from pymongo import MongoClient
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
-from secrets_loader import load_secrets
 import hashlib
 import re
 from pymongo.errors import DuplicateKeyError
@@ -14,7 +12,14 @@ from datetime import datetime, timezone
 import uuid
 import os
 
-load_dotenv()
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from dotenv import load_dotenv
+from secrets_loader import load_secrets
+
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 load_secrets("orders")
 
 app = FastAPI(title="Orders Service")

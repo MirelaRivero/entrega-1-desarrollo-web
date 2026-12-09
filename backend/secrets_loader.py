@@ -5,7 +5,7 @@ import httpx
 def load_secrets(service: str) -> list[str]:
     addr = os.getenv("VAULT_ADDR", "http://127.0.0.1:8200").rstrip("/")
     creds_dir = Path(os.getenv("VAULT_CREDS_DIR",
-                Path(__file__).resolve().parent.parent / "vault" / "creds"))
+                Path(__file__).resolve().parent / "vault" / "creds"))
     creds_file = creds_dir / f"{service}.json"
     if not creds_file.exists():
         raise RuntimeError(f"[SECRETS] No existe {creds_file}. Levanta Vault y ejecuta vault-init.")

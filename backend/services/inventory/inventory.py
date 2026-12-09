@@ -1,13 +1,18 @@
 from fastapi import FastAPI, HTTPException, Header
 from pymongo import MongoClient
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
-from secrets_loader import load_secrets
 from typing import Optional
 import secrets
 import os
-    
-load_dotenv()
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from dotenv import load_dotenv
+from secrets_loader import load_secrets
+
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 load_secrets("inventory")
 
 app = FastAPI(title="Inventory Service")
@@ -27,17 +32,19 @@ db = client[DB_INVENTORY]
 
 db.products.create_index("productId", unique=True)
 
-def _eq(a, b):
-    return bool(a) and secrets.compare_digest(a, b)
+def _eq(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 def verify_gateway_or_internal(x_gateway_secret: str, x_internal_secret: str):
     if not (_eq(x_gateway_secret, GATEWAY_BACKEND_SECRET)
-            or _eq(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8"))
-            or _eq(x_internal_secret.encode("utf-8"), GRAPHQL_INTERNAL_SECRET.encode("utf-8"))):
+            or _eq(x_internal_secret, ORDERS_INTERNAL_SECRET)
+            or _eq(x_internal_secret, GRAPHQL_INTERNAL_SECRET)):
         raise HTTPException(status_code=403, detail="Acceso denegado: Credencial de comunicación inválida")
 
 def verify_internal_only(x_internal_secret: str):
-    if not _eq(x_internal_secret.encode("utf-8"), ORDERS_INTERNAL_SECRET.encode("utf-8")):
+    if not _eq(x_internal_secret, ORDERS_INTERNAL_SECRET):
         raise HTTPException(status_code=403, detail="Acceso denegado: Operación reservada a servicios internos")
 
 def verify_admin_role(x_authenticated_roles: str):
@@ -97,7 +104,7 @@ def create_product(
     x_gateway_secret: str = Header(default=""),
     x_authenticated_roles: str = Header(default="")
 ):
-    if not x_gateway_secret or not secrets.compare_digest(x_gateway_secret.encode("utf-8"), GATEWAY_BACKEND_SECRET.encode("utf-8")):
+    if not x_gateway_secret or not _eq(x_gateway_secret, GATEWAY_BACKEND_SECRET):
         raise HTTPException(status_code=403, detail="Acceso denegado: Secreto de Gateway inválido")
     verify_admin_role(x_authenticated_roles)
 

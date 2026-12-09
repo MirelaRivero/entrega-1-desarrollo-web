@@ -3,14 +3,19 @@ import uuid
 import secrets
 from datetime import datetime, timezone
 #from typing import Optional
-from dotenv import load_dotenv
-from secrets_loader import load_secrets
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
-load_dotenv()
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from dotenv import load_dotenv
+from secrets_loader import load_secrets
+
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 load_secrets("payments")
 
 app = FastAPI(title="Payments Service - Apícola Dorada")

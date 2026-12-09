@@ -5,13 +5,18 @@ import uuid
 import time
 from collections import defaultdict, deque
 from typing import Optional
-from dotenv import load_dotenv
-from secrets_loader import load_secrets
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-load_dotenv()
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from dotenv import load_dotenv
+from secrets_loader import load_secrets
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 load_secrets("gateway")
 
 CORR_RE = re.compile(r"^[A-Za-z0-9\-]{8,64}$")
@@ -61,6 +66,7 @@ def check_rate_limit(client_ip: str):
     ventana.append(now)
 
 ALLOWED_ROUTES = [
+    ("GET", "inventory", re.compile(r"^products$"), "public"),
     ("GET", "inventory", re.compile(r"^products/\d+$"), "public"),
     ("GET", "orders", re.compile(r"orders"), "authenticated"),
     ("POST", "inventory", re.compile(r"^products$"), "admin"),
@@ -117,7 +123,12 @@ async def authenticate_client(credentials: Optional[HTTPAuthorizationCredentials
 def read_root():
     return {"status": "OK", "service": "API Gateway (FastAPI)"}
 
-@app.api_route("/api/v1/{service}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+#@app.api_route("/api/v1/{service}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@app.get("/api/v1/{service}/{path:path}")
+@app.post("/api/v1/{service}/{path:path}")
+@app.put("/api/v1/{service}/{path:path}")
+@app.patch("/api/v1/{service}/{path:path}")
+@app.delete("/api/v1/{service}/{path:path}")
 async def proxy(
     service: str,
     path: str,

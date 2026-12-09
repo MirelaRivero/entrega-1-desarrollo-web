@@ -1,5 +1,5 @@
 backend/.env
-# Secretos y variables de entorno (permite .env.example y root.env.example)
+# Secretos y variables de entorno 
 .env
 *.env
 !.env.example

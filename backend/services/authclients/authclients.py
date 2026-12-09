@@ -1,4 +1,3 @@
-from secrets_loader import load_secrets
 from typing import Optional
 from enum import Enum
 from datetime import datetime, timedelta, timezone
@@ -9,9 +8,15 @@ from fastapi import FastAPI, HTTPException, Header
 from pymongo import MongoClient
 from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from dotenv import load_dotenv
 
-load_dotenv()
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from dotenv import load_dotenv
+from secrets_loader import load_secrets
+
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
 load_secrets("auth")
 
 app = FastAPI(title="Auth & Clients Service")
