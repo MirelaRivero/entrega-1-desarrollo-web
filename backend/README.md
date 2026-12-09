@@ -2,7 +2,7 @@
 
 **Evaluación Unidad 3 — Integración Frontend-Backend y Validación Basada en Evidencias**  
 **Equipo:** XP10 – Sección 2 (Mirela Rivero)  
-**Versión evaluada:** `v1.0-eval3`
+**Versión evaluada:** `v1.0-eval3` **Rama:** `main` · **Commit (`HEAD`):** `<0f4d856ec378e98d9f6dd8ae491f5b7c482964d8>`
 
 ---
 
